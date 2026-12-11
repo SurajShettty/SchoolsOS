@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { getFeed, receiptCounts } from "@/lib/queries";
 import { PostCard } from "@/components/post-card";
+import { appUrl } from "@/lib/email";
 
 export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
   const user = await requireUser();
@@ -27,7 +28,7 @@ export default async function PostPage({ params }: PageProps<"/posts/[id]">) {
       <Link href="/" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900">
         <ArrowLeft className="h-4 w-4" /> Back to feed
       </Link>
-      <PostCard post={post} viewer={user} receipt={receipt} />
+      <PostCard post={post} viewer={user} receipt={receipt} baseUrl={await appUrl()} linked={false} />
     </div>
   );
 }

@@ -1,16 +1,27 @@
 import Link from "next/link";
-import { Inbox } from "lucide-react";
+import { Inbox, UserRoundX } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { classesForUser, getFeed, postableClasses, receiptCounts, type PostType } from "@/lib/queries";
+import { after } from "next/server";
+import { classesForUser, getFeed, postableClasses, receiptCounts, scheduledPosts, setupProgress, type PostType } from "@/lib/queries";
+import { GetStarted } from "@/components/get-started";
+import { InstallBanner } from "@/components/pwa";
+import { PushPrompt } from "@/components/push";
+import { pushPublicKey } from "@/lib/push";
+import { ScrollRow } from "@/components/scroll-row";
+import { publishDuePosts } from "@/lib/publish";
+import { eventParts } from "@/lib/format";
+import { ScheduledPosts } from "@/components/scheduled-posts";
 import { Composer } from "@/components/composer";
 import { PostCard } from "@/components/post-card";
 import { RightRail } from "@/components/right-rail";
 import { ReadTracker } from "@/components/read-tracker";
+import { appUrl } from "@/lib/email";
 
 const TABS: { label: string; type?: PostType }[] = [
   { label: "All" },
   { label: "Announcements", type: "ANNOUNCEMENT" },
   { label: "Events", type: "EVENT" },
+  { label: "Permission", type: "PERMISSION" },
   { label: "Updates", type: "UPDATE" },
 ];
 
@@ -21,7 +32,12 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
   const classes = await classesForUser(user);
   const classId = classes.find((c) => String(c.id) === sp.class)?.id;
 
-  const [posts, postable] = await Promise.all([getFeed(user, { type, classId }), postableClasses(user)]);
+  const [posts, postable, scheduled, progress] = await Promise.all([
+    getFeed(user, { type, classId }),
+    postableClasses(user),
+    scheduledPosts(user),
+    user.role === "ADMIN" ? setupProgress(user.schoolId) : null,
+  ]);
   const canPost = user.role !== "PARENT";
   // Read receipts: admins see them on every post, teachers on their own.
   const receipts = await receiptCounts(
@@ -37,31 +53,57 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
   };
 
   const firstName = user.name.split(" ")[0];
+  const baseUrl = await appUrl();
+  // Backstop for hosts without the minute timer: send any due scheduled-post emails.
+  after(() => publishDuePosts(baseUrl).catch((e) => console.error(e)));
 
   return (
     <div className="mx-auto grid max-w-6xl gap-8 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:py-10">
       <ReadTracker />
       <main className="min-w-0 space-y-5">
-        <div>
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Hi, {firstName} 👋</h1>
           <p className="mt-1 text-sm text-slate-500">
             {user.role === "PARENT"
               ? "Here's what's happening at school and in your children's classes."
               : `What's new at ${user.schoolName}.`}
           </p>
+          </div>
+          {user.role === "PARENT" && (
+            <Link href="/absences" className="btn shrink-0 bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50">
+              <UserRoundX className="h-4 w-4 text-rose-600" /> Report an absence
+            </Link>
+          )}
         </div>
+
+        <InstallBanner />
+        <PushPrompt publicKey={pushPublicKey()} userId={user.id} />
+
+        {progress && <GetStarted progress={progress} schoolName={user.schoolName} welcome={sp.welcome === "1"} />}
 
         {canPost && <Composer userName={user.name} isAdmin={user.role === "ADMIN"} classes={postable} />}
 
+        {scheduled.length > 0 && (
+          <ScheduledPosts
+            viewerId={user.id}
+            posts={scheduled.map((p) => {
+              const d = eventParts(p.publishAt, p.timeZone);
+              return { ...p, when: `${d.full}, ${d.time}` };
+            })}
+          />
+        )}
+
         <div className="space-y-3">
-          <div className="flex gap-1 overflow-x-auto rounded-xl bg-slate-200/50 p-1">
+          <ScrollRow className="flex gap-1 rounded-xl bg-slate-200/50 p-1">
             {TABS.map((t) => {
               const active = t.type === type;
               return (
                 <Link
                   key={t.label}
                   href={href({ type: t.type, class: classId })}
-                  className={`flex-1 rounded-lg px-3 py-1.5 text-center text-sm font-medium whitespace-nowrap transition ${
+                  aria-current={active ? "page" : undefined}
+                  className={`flex-1 rounded-lg px-3 py-1.5 text-center text-sm font-medium whitespace-nowrap transition sm:px-3 ${
                     active ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
@@ -69,7 +111,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
                 </Link>
               );
             })}
-          </div>
+          </ScrollRow>
 
           {classes.length > 0 && (
             <div className="flex flex-wrap gap-2">
@@ -96,7 +138,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
         ) : (
           <div className="space-y-5">
             {posts.map((p) => (
-              <PostCard key={p.id} post={p} viewer={user} receipt={receipts.get(p.id)} />
+              <PostCard key={p.id} post={p} viewer={user} receipt={receipts.get(p.id)} baseUrl={baseUrl} />
             ))}
           </div>
         )}

@@ -18,7 +18,7 @@ export function MessagesShell({ list, children }: { list: React.ReactNode; child
   }, [router]);
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-57px-65px)] max-w-6xl lg:h-screen lg:p-6">
+    <div className="mx-auto -mb-24 flex h-chat max-w-6xl lg:mb-0 lg:h-screen lg:p-6">
       <div className="card flex min-w-0 flex-1 overflow-hidden max-lg:rounded-none max-lg:border-0">
         <aside className={`w-full shrink-0 border-r border-slate-100 lg:flex lg:w-80 ${inThread ? "hidden" : "flex"} flex-col`}>
           {list}

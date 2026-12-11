@@ -1,8 +1,10 @@
 "use client";
 
-import { useActionState, useEffect, useOptimistic, useRef, useState, useTransition } from "react";
-import { Heart, MessageCircle, SendHorizontal, Trash2 } from "lucide-react";
-import { addComment, deleteComment, toggleLike, type FormState } from "@/lib/actions";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { MessageCircle, SendHorizontal, Trash2 } from "lucide-react";
+import { addComment, deleteComment, type FormState } from "@/lib/actions";
+import type { ReactionSummary } from "@/lib/reactions";
+import { Reactions } from "./reactions";
 import type { CommentView } from "@/lib/queries";
 import { Avatar } from "./avatar";
 import { keepValues } from "@/lib/keep-values";
@@ -11,22 +13,18 @@ type Comment = CommentView & { ago: string };
 
 export function PostFooter({
   postId,
-  likeCount,
-  likedByMe,
+  reactions,
   viewer,
   comments,
+  trailing,
 }: {
   postId: number;
-  likeCount: number;
-  likedByMe: boolean;
+  /** Extra control at the right end of the row (e.g. read receipts for the author). */
+  trailing?: React.ReactNode;
+  reactions: ReactionSummary;
   viewer: { id: number; name: string; isAdmin: boolean };
   comments: Comment[];
 }) {
-  const [, startTransition] = useTransition();
-  const [like, setLike] = useOptimistic(
-    { count: likeCount, liked: likedByMe },
-    (s) => ({ count: s.count + (s.liked ? -1 : 1), liked: !s.liked }),
-  );
   const [showAll, setShowAll] = useState(false);
   const [composing, setComposing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -43,31 +41,18 @@ export function PostFooter({
   return (
     <div className="border-t border-slate-100">
       <div className="flex items-center gap-1 px-2 py-1.5 sm:px-3">
-        <button
-          onClick={() =>
-            startTransition(async () => {
-              setLike(null);
-              await toggleLike(postId);
-            })
-          }
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition hover:bg-slate-50 ${
-            like.liked ? "text-rose-600" : "text-slate-500"
-          }`}
-          aria-pressed={like.liked}
-        >
-          <Heart className={`h-[18px] w-[18px] ${like.liked ? "fill-current" : ""}`} />
-          {like.count > 0 ? like.count : "Like"}
-        </button>
-        <button
-          onClick={() => {
-            setComposing(true);
-            setTimeout(() => inputRef.current?.focus(), 0);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition hover:bg-slate-50"
-        >
-          <MessageCircle className="h-[18px] w-[18px]" />
-          {comments.length > 0 ? comments.length : "Comment"}
-        </button>
+        <Reactions postId={postId} summary={reactions} trailing={trailing}>
+          <button
+            onClick={() => {
+              setComposing(true);
+              setTimeout(() => inputRef.current?.focus(), 0);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition hover:bg-slate-50"
+          >
+            <MessageCircle className="h-[18px] w-[18px]" />
+            {comments.length > 0 ? comments.length : "Comment"}
+          </button>
+        </Reactions>
       </div>
 
       {(comments.length > 0 || composing) && (

@@ -34,6 +34,8 @@ export async function relationshipValid(teacherId: number, parentId: number, stu
 }
 
 /** Messaging is between teachers and parents only. */
+// Admins are deliberately left out: private messages are only ever readable by the teacher and
+// parent in them, and the app tells families so. Don't add an admin view without changing that promise.
 export const canMessage = (user: CurrentUser) => user.role === "TEACHER" || user.role === "PARENT";
 
 type SummaryRow = {

@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import crypto from "node:crypto";
 import { sql } from "./db";
+import { validTimeZone } from "./format";
 
 export const SESSION_COOKIE = "sos_session";
 const SESSION_DAYS = 30;
@@ -19,6 +20,8 @@ export type CurrentUser = {
   title: string | null;
   schoolName: string;
   schoolTagline: string | null;
+  /** IANA zone of the school; "today" for absences means today there. */
+  schoolTimeZone: string;
   mustChangePassword: boolean;
   notify: "all" | "important" | "none";
 };
@@ -49,9 +52,9 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const [row] = await sql<
-    { id: number; school_id: number; name: string; email: string; role: Role; title: string | null; school_name: string; tagline: string | null; must_change_password: boolean; notify: "all" | "important" | "none" }[]
+    { id: number; school_id: number; name: string; email: string; role: Role; title: string | null; school_name: string; tagline: string | null; school_tz: string | null; must_change_password: boolean; notify: "all" | "important" | "none" }[]
   >`
-    select u.id, u.school_id, u.name, u.email, u.role, u.title, u.must_change_password, u.notify, s.name as school_name, s.tagline
+    select u.id, u.school_id, u.name, u.email, u.role, u.title, u.must_change_password, u.notify, s.name as school_name, s.tagline, s.time_zone as school_tz
     from sessions se
     join users u on u.id = se.user_id
     join schools s on s.id = u.school_id
@@ -66,6 +69,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     title: row.title || null,
     schoolName: row.school_name,
     schoolTagline: row.tagline || null,
+    schoolTimeZone: validTimeZone(row.school_tz) ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     mustChangePassword: row.must_change_password,
     notify: row.notify,
   };

@@ -1,13 +1,15 @@
 import "server-only";
 import { headers } from "next/headers";
 import { sql } from "./db";
+import { googleCalendarUrl } from "./calendar";
+import { validTimeZone } from "./format";
 
 export type EmailMessage = {
   to: string;
   subject: string;
   html: string;
   text: string;
-  kind: "invite" | "reset" | "post" | "reminder" | "message";
+  kind: "invite" | "reset" | "post" | "reminder" | "message" | "absence";
   schoolId?: number;
 };
 
@@ -142,16 +144,26 @@ export function resetEmail(p: { to: string; name: string; schoolName: string; li
 
 export type PostEmailInfo = {
   id: number;
-  type: "UPDATE" | "ANNOUNCEMENT" | "EVENT";
+  type: "UPDATE" | "ANNOUNCEMENT" | "EVENT" | "PERMISSION";
   title: string | null;
   body: string;
   authorName: string;
   className: string | null;
   eventAt: Date | null;
   eventLocation: string | null;
+  /** Posts asking for permission: reply-by deadline. */
+  respondBy: Date | null;
+  /** Asks parents for a yes or no (permission slips, and events that ask). */
+  needsConsent: boolean;
+  /** The poster's time zone; dates in the email are shown in it. */
+  timeZone: string | null;
 };
 
-const TYPE_WORD = { UPDATE: "Update", ANNOUNCEMENT: "Announcement", EVENT: "Event" } as const;
+const TYPE_WORD = { UPDATE: "Update", ANNOUNCEMENT: "Announcement", EVENT: "Event", PERMISSION: "Permission needed" } as const;
+
+/** "Aarav", "Aarav and Diya", "Aarav, Diya and Kabir" */
+const joinNames = (names: string[]) =>
+  names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
 export function postEmail(p: {
   to: string;
@@ -160,20 +172,50 @@ export function postEmail(p: {
   schoolId: number;
   baseUrl: string;
   reminder?: boolean;
+  /** Posts asking for permission: this parent's children it asks about. */
+  children?: string[];
 }): EmailMessage {
   const { post } = p;
+  const timeZone = validTimeZone(post.timeZone);
   const where = post.className ?? "the whole school";
   const headline = post.title ?? `${TYPE_WORD[post.type]} from ${post.authorName}`;
   const excerpt = post.body.length > 600 ? post.body.slice(0, 600).trimEnd() + "…" : post.body;
   const when = post.eventAt
-    ? post.eventAt.toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })
+    ? post.eventAt.toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone })
+    : null;
+  const replyBy = post.respondBy
+    ? post.respondBy.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone })
+    : null;
+  const ask = post.needsConsent
+    ? p.children?.length
+      ? `Please answer yes or no for ${joinNames(p.children)}${replyBy ? ` by ${replyBy}` : ""}.`
+      : replyBy ? `Parents are asked to reply by ${replyBy}.` : "Parents are asked to reply yes or no."
     : null;
   const link = `${p.baseUrl}/posts/${post.id}`;
-  const prefix = p.reminder ? "Reminder: " : post.type === "UPDATE" ? "" : `${TYPE_WORD[post.type]}: `;
+  const prefix = p.reminder
+    ? post.needsConsent ? "Reminder, permission needed: " : "Reminder: "
+    : post.needsConsent ? "Permission needed: " : post.type === "UPDATE" ? "" : `${TYPE_WORD[post.type]}: `;
+  const askText = ask ? `\n${ask}\n` : "";
+  const askHtml = ask
+    ? `<p style="background:#f5f3ff;border-radius:10px;padding:12px 14px;margin:16px 0;color:#4c1d95"><strong>${esc(ask)}</strong></p>`
+    : "";
 
-  const eventText = when ? `\nWhen: ${when}${post.eventLocation ? `\nWhere: ${post.eventLocation}` : ""}\n` : "";
+  const calendarLink = post.eventAt
+    ? googleCalendarUrl({
+        id: post.id,
+        title: post.title ?? "School event",
+        description: post.body,
+        location: post.eventLocation,
+        start: post.eventAt.toISOString(),
+        url: link,
+        schoolName: p.schoolName,
+      })
+    : null;
+  const eventText = when
+    ? `\nWhen: ${when}${post.eventLocation ? `\nWhere: ${post.eventLocation}` : ""}\nAdd to Google Calendar: ${calendarLink}\n(Apple Calendar or Outlook: open the post and choose Add to calendar.)\n`
+    : "";
   const eventHtml = when
-    ? `<p style="background:#ecfdf5;border-radius:10px;padding:12px 14px;margin:16px 0"><strong>When:</strong> ${esc(when)}${post.eventLocation ? `<br><strong>Where:</strong> ${esc(post.eventLocation)}` : ""}</p>`
+    ? `<p style="background:#ecfdf5;border-radius:10px;padding:12px 14px;margin:16px 0"><strong>When:</strong> ${esc(when)}${post.eventLocation ? `<br><strong>Where:</strong> ${esc(post.eventLocation)}` : ""}<br><a href="${esc(calendarLink!)}" style="color:#047857;font-weight:600">+ Add to Google Calendar</a></p>`
     : "";
 
   return {
@@ -181,13 +223,49 @@ export function postEmail(p: {
     kind: p.reminder ? "reminder" : "post",
     schoolId: p.schoolId,
     subject: `${prefix}${headline}`,
-    text: `${post.authorName} posted to ${where}:\n\n${post.title ? post.title + "\n\n" : ""}${excerpt}\n${eventText}\nRead it on SchoolsOS: ${link}\n\nChange which emails you get: ${p.baseUrl}/settings`,
+    text: `${post.authorName} posted to ${where}:\n\n${post.title ? post.title + "\n\n" : ""}${excerpt}\n${eventText}${askText}\n${ask && p.children?.length ? "Reply" : "Read it"} on SchoolsOS: ${link}\n\nChange which emails you get: ${p.baseUrl}/settings`,
     html: layout({
       schoolName: p.schoolName,
       heading: headline,
-      bodyHtml: `<p style="color:#64748b;font-size:13px;margin:0 0 12px">${esc(post.authorName)} · ${esc(where)}</p><p style="white-space:pre-wrap">${esc(excerpt)}</p>${eventHtml}`,
-      button: { label: p.reminder ? "Read it now" : "Open in SchoolsOS", url: link },
+      bodyHtml: `<p style="color:#64748b;font-size:13px;margin:0 0 12px">${esc(post.authorName)} · ${esc(where)}</p><p style="white-space:pre-wrap">${esc(excerpt)}</p>${eventHtml}${askHtml}`,
+      button: {
+        label: ask && p.children?.length ? "Reply now" : p.reminder ? "Read it now" : "Open in SchoolsOS",
+        url: link,
+      },
       footer: `You get this because you're part of ${esc(p.schoolName)} on SchoolsOS. <a href="${esc(p.baseUrl)}/settings" style="color:#64748b">Change which emails you get</a>.`,
+    }),
+  };
+}
+
+/** To a class teacher: a parent reported their child away, late or leaving early. The note stays in the app. */
+export function absenceEmail(p: {
+  to: string;
+  toName: string;
+  studentName: string;
+  className: string | null;
+  summary: string;
+  reason: string;
+  parentName: string;
+  hasNote: boolean;
+  schoolName: string;
+  schoolId: number;
+  link: string;
+}): EmailMessage {
+  const who = p.className ? `${p.studentName} (${p.className})` : p.studentName;
+  const note = p.hasNote ? " They added a note, which you can read in SchoolsOS." : "";
+  const what = p.summary.charAt(0).toLowerCase() + p.summary.slice(1);
+  return {
+    to: p.to,
+    kind: "absence",
+    schoolId: p.schoolId,
+    subject: `${p.studentName}: ${what}`,
+    text: `Hi ${p.toName},\n\n${p.parentName} reported: ${who}, ${what}. Reason: ${p.reason}.${note}\n\nSee all absences: ${p.link}`,
+    html: layout({
+      schoolName: p.schoolName,
+      heading: `${p.studentName}: ${what}`,
+      bodyHtml: `<p>Hi ${esc(p.toName)},</p><p>${esc(p.parentName)} reported: <strong>${esc(who)}</strong>, ${esc(what)}.</p><p>Reason: ${esc(p.reason)}.${esc(note)}</p>`,
+      button: { label: "See absences", url: p.link },
+      footer: "You get this because you teach this class. You can turn emails off in Settings.",
     }),
   };
 }

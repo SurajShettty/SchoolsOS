@@ -1,11 +1,15 @@
 import { CalendarDays, Clock, MapPin, Users, Globe2 } from "lucide-react";
-import { requireUser } from "@/lib/auth";
+import Link from "next/link";
+import { requireUser, type CurrentUser } from "@/lib/auth";
+import { appUrl } from "@/lib/email";
+import { EventActions } from "@/components/event-actions";
 import { eventTimeline, type PostView } from "@/lib/queries";
 import { eventParts } from "@/lib/format";
 
 export default async function EventsPage() {
   const user = await requireUser();
   const { upcoming, past } = await eventTimeline(user);
+  const baseUrl = await appUrl();
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 lg:py-10">
@@ -23,7 +27,7 @@ export default async function EventsPage() {
       ) : (
         <ul className="mt-6 space-y-3">
           {upcoming.map((e) => (
-            <EventRow key={e.id} event={e} />
+            <EventRow key={e.id} event={e} viewer={user} baseUrl={baseUrl} />
           ))}
         </ul>
       )}
@@ -33,7 +37,7 @@ export default async function EventsPage() {
           <h2 className="mt-10 text-sm font-semibold text-slate-500">Past events</h2>
           <ul className="mt-3 space-y-3 opacity-70">
             {past.map((e) => (
-              <EventRow key={e.id} event={e} />
+              <EventRow key={e.id} event={e} viewer={user} baseUrl={baseUrl} />
             ))}
           </ul>
         </>
@@ -42,8 +46,8 @@ export default async function EventsPage() {
   );
 }
 
-function EventRow({ event }: { event: PostView }) {
-  const p = eventParts(event.eventAt!);
+function EventRow({ event, viewer, baseUrl }: { event: PostView; viewer: CurrentUser; baseUrl: string }) {
+  const p = eventParts(event.eventAt!, event.timeZone);
   return (
     <li className="card flex gap-4 p-4 sm:p-5">
       <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl bg-emerald-50 text-center">
@@ -51,7 +55,9 @@ function EventRow({ event }: { event: PostView }) {
         <span className="text-2xl leading-none font-semibold text-slate-900">{p.day}</span>
       </div>
       <div className="min-w-0 flex-1">
-        <h3 className="font-semibold text-slate-900">{event.title}</h3>
+        <h3 className="font-semibold text-slate-900">
+          <Link href={`/posts/${event.id}`} className="hover:text-brand-700">{event.title}</Link>
+        </h3>
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
           <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{p.weekday}, {p.time}</span>
           {event.eventLocation && (
@@ -63,6 +69,23 @@ function EventRow({ event }: { event: PostView }) {
           </span>
         </div>
         <p className="mt-2 line-clamp-2 text-sm text-slate-600">{event.body}</p>
+        {event.rsvp && (
+          <EventActions
+            postId={event.id}
+            rsvp={event.rsvp}
+            canRespond={viewer.id !== event.author.id}
+            canSeeResponses={viewer.role === "ADMIN" || viewer.id === event.author.id}
+            calendar={{
+              id: event.id,
+              title: event.title ?? "School event",
+              description: event.body,
+              location: event.eventLocation,
+              start: event.eventAt!,
+              url: `${baseUrl}/posts/${event.id}`,
+              schoolName: viewer.schoolName,
+            }}
+          />
+        )}
       </div>
     </li>
   );

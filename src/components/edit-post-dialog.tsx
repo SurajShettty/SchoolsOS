@@ -1,9 +1,10 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { Globe2, ImagePlus, Loader2, MapPin, Undo2, Users, X } from "lucide-react";
+import { CalendarClock, Globe2, ImagePlus, Loader2, MapPin, Undo2, Users, X } from "lucide-react";
 import { updatePost, type FormState } from "@/lib/actions";
 import { keepValues } from "@/lib/keep-values";
+import { TimeZoneInput } from "./time-zone-input";
 import type { PostType } from "@/lib/queries";
 import { TYPE_META } from "./badges";
 
@@ -15,7 +16,12 @@ export type EditablePost = {
   image: string | null;
   eventAt: string | null;
   eventLocation: string | null;
+  respondBy: string | null;
+  /** Asks parents for a yes or no (permission slips, and events that ask). */
+  needsConsent: boolean;
   className: string | null;
+  /** Set while the post is still scheduled. */
+  publishAt?: string | null;
 };
 
 /** ISO timestamp -> value for <input type="datetime-local"> in the viewer's time zone. */
@@ -25,6 +31,9 @@ function toLocalInput(iso: string | null) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+/** ISO timestamp -> value for <input type="date"> in the viewer's time zone. */
+const toLocalDate = (iso: string | null) => toLocalInput(iso).slice(0, 10);
 
 export function EditPostDialog({ post, onClose }: { post: EditablePost; onClose: () => void }) {
   const [state, action, pending] = useActionState<FormState, FormData>(updatePost.bind(null, post.id), {});
@@ -59,8 +68,9 @@ export function EditPostDialog({ post, onClose }: { post: EditablePost; onClose:
         aria-label="Edit post"
         className="flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-white shadow-xl sm:max-w-xl sm:rounded-2xl"
       >
+        <TimeZoneInput />
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <h2 className="font-semibold text-slate-900">Edit post</h2>
+          <h2 className="font-semibold text-slate-900">{post.publishAt ? "Edit scheduled post" : "Edit post"}</h2>
           <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100" aria-label="Close">
             <X className="h-4 w-4" />
           </button>
@@ -78,14 +88,31 @@ export function EditPostDialog({ post, onClose }: { post: EditablePost; onClose:
             <span>Type and audience can&apos;t be changed.</span>
           </div>
 
+          {post.publishAt && (
+            <div className="rounded-xl bg-brand-50/60 p-3">
+              <label className="label" htmlFor={`edit-publish-${post.id}`}>Publish at</label>
+              <input
+                id={`edit-publish-${post.id}`}
+                name="publishAt"
+                type="datetime-local"
+                required
+                defaultValue={toLocalInput(post.publishAt)}
+                className="input max-w-64"
+              />
+              <p className="mt-1.5 text-xs text-slate-500">Families get it, and its emails, at this time.</p>
+            </div>
+          )}
+
           {post.type !== "UPDATE" && (
             <div>
-              <label className="label" htmlFor={`edit-title-${post.id}`}>{post.type === "EVENT" ? "Event name" : "Headline"}</label>
+              <label className="label" htmlFor={`edit-title-${post.id}`}>
+                {post.type === "EVENT" ? "Event name" : post.type === "PERMISSION" ? "What you need permission for" : "Headline"}
+              </label>
               <input
                 id={`edit-title-${post.id}`}
                 name="title"
                 defaultValue={post.title ?? ""}
-                required={post.type === "EVENT"}
+                required={post.type === "EVENT" || post.type === "PERMISSION"}
                 maxLength={120}
                 className="input font-medium"
               />
@@ -119,6 +146,22 @@ export function EditPostDialog({ post, onClose }: { post: EditablePost; onClose:
                   <input id={`edit-loc-${post.id}`} name="eventLocation" defaultValue={post.eventLocation ?? ""} maxLength={120} className="input pl-9" />
                 </div>
               </div>
+            </div>
+          )}
+
+          {post.needsConsent && (
+            <div className="space-y-2 rounded-xl bg-violet-50/60 p-3">
+              <div>
+                <label className="label" htmlFor={`edit-by-${post.id}`}>Reply by <span className="font-normal text-slate-400">(optional)</span></label>
+                <div className="relative max-w-56">
+                  <CalendarClock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input id={`edit-by-${post.id}`} name="respondBy" type="date" defaultValue={toLocalDate(post.respondBy)} className="input pl-9" />
+                </div>
+              </div>
+              <p className="text-xs text-slate-600">
+                Answers already given are kept. If you change what you&apos;re asking, post a new permission slip instead,
+                so parents agree to the right thing. Answers lock at the end of the reply-by date{post.type === "EVENT" ? ", or when the event starts if that's sooner" : ""}.
+              </p>
             </div>
           )}
 

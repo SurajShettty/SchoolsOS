@@ -16,14 +16,28 @@ export function timeAgo(s: string): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-export function eventParts(s: string) {
+/** Is this a time zone the runtime knows? */
+export function validTimeZone(tz: string | null | undefined): string | undefined {
+  if (!tz) return undefined;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Date pieces for display, in `timeZone` (the post's) when given, else the runtime's. */
+export function eventParts(s: string, timeZone?: string | null) {
   const d = parseDbDate(s);
+  const tz = validTimeZone(timeZone);
+  const f = (o: Intl.DateTimeFormatOptions) => d.toLocaleString("en-US", { ...o, timeZone: tz });
   return {
-    month: d.toLocaleDateString("en-US", { month: "short" }).toUpperCase(),
-    day: d.getDate(),
-    weekday: d.toLocaleDateString("en-US", { weekday: "long" }),
-    time: d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
-    full: d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }),
+    month: f({ month: "short" }).toUpperCase(),
+    day: Number(f({ day: "numeric" })),
+    weekday: f({ weekday: "long" }),
+    time: f({ hour: "numeric", minute: "2-digit" }),
+    full: f({ weekday: "short", month: "short", day: "numeric" }),
   };
 }
 

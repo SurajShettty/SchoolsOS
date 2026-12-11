@@ -6,6 +6,9 @@ create table if not exists schools (
   tagline text
 );
 
+-- When the school signed up (existing schools get the time this column was added).
+alter table schools add column if not exists created_at timestamptz not null default now();
+
 create table if not exists users (
   id integer generated always as identity primary key,
   school_id integer not null references schools(id) on delete cascade,
@@ -56,7 +59,7 @@ create table if not exists posts (
   school_id integer not null references schools(id) on delete cascade,
   author_id integer not null references users(id) on delete cascade,
   class_id integer references classes(id) on delete cascade,
-  type text not null check (type in ('UPDATE','ANNOUNCEMENT','EVENT')),
+  type text not null check (type in ('UPDATE','ANNOUNCEMENT','EVENT','PERMISSION')),
   title text,
   body text not null,
   image text,
@@ -67,11 +70,25 @@ create table if not exists posts (
 );
 create index if not exists posts_feed_idx on posts (school_id, pinned desc, created_at desc);
 
-create table if not exists post_likes (
+-- One reaction per person per post: 👍 like, 👏 clap, ❤️ heart, 🎉 party.
+create table if not exists post_reactions (
   post_id integer not null references posts(id) on delete cascade,
   user_id integer not null references users(id) on delete cascade,
+  reaction text not null check (reaction in ('like','clap','heart','party')),
+  created_at timestamptz not null default now(),
   primary key (post_id, user_id)
 );
+
+-- Likes used to be a single heart: carry them over as ❤️, then retire the old table.
+do $$
+begin
+  if to_regclass('public.post_likes') is not null then
+    insert into post_reactions (post_id, user_id, reaction)
+      select post_id, user_id, 'heart' from post_likes
+      on conflict do nothing;
+    drop table post_likes;
+  end if;
+end $$;
 
 create table if not exists comments (
   id integer generated always as identity primary key,
@@ -152,6 +169,87 @@ create table if not exists messages (
 );
 create index if not exists messages_conversation_idx on messages (conversation_id, id);
 
+-- ---------- Event RSVPs ----------
+
+create table if not exists event_rsvps (
+  post_id integer not null references posts(id) on delete cascade,
+  user_id integer not null references users(id) on delete cascade,
+  status text not null check (status in ('going','not_going')),
+  updated_at timestamptz not null default now(),
+  primary key (post_id, user_id)
+);
+
+-- Permission slips: posts of type PERMISSION ask each child's parents for a yes or no.
+alter table posts drop constraint if exists posts_type_check;
+alter table posts add constraint posts_type_check check (type in ('UPDATE','ANNOUNCEMENT','EVENT','PERMISSION'));
+alter table posts add column if not exists respond_by timestamptz;
+alter table posts add column if not exists consent_reminder_at timestamptz;
+
+-- Scheduled posts: created_at is when a post goes live, so one in the future is scheduled
+-- and hidden until then. notified_at is set once its emails have been sent.
+alter table posts add column if not exists notified_at timestamptz;
+update posts set notified_at = created_at where notified_at is null and created_at <= now();
+create index if not exists posts_due_idx on posts (created_at) where notified_at is null;
+-- The poster's IANA time zone, so event times and reply-by dates display in it.
+alter table posts add column if not exists time_zone text;
+
+-- One answer per child per slip. Any linked parent can answer; the latest answer stands.
+create table if not exists consent_responses (
+  post_id integer not null references posts(id) on delete cascade,
+  student_id integer not null references students(id) on delete cascade,
+  answer text not null check (answer in ('yes','no')),
+  parent_id integer references users(id) on delete set null,
+  answered_at timestamptz not null default now(),
+  primary key (post_id, student_id)
+);
+
+-- Events can ask parents for permission too. Permission slips always do.
+alter table posts add column if not exists needs_consent boolean not null default false;
+update posts set needs_consent = true where type = 'PERMISSION' and not needs_consent;
+
+-- Push notifications: one row per device that turned them on. Each is tied to the sign-in
+-- session it was made in, so signing out (or that session ending) stops them on that device;
+-- signing back in as the same person there picks them up again.
+create table if not exists push_subscriptions (
+  endpoint text primary key,
+  user_id integer not null references users(id) on delete cascade,
+  session_token text references sessions(token) on delete set null,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subscriptions_user_idx on push_subscriptions (user_id);
+
+-- The school's IANA time zone: "today" for absences is today there. New schools take the
+-- founder's browser zone; older ones take the zone most of their posts were written in.
+alter table schools add column if not exists time_zone text;
+update schools s set time_zone = coalesce(
+  (select p.time_zone from posts p where p.school_id = s.id and p.time_zone is not null
+   group by p.time_zone order by count(*) desc limit 1), 'UTC')
+where time_zone is null;
+
+-- Absence reports: a parent says their child is away, arriving late or leaving early.
+-- Dates are school-local calendar days; at_time ("HH:MM", school time) is for late or early.
+-- Class teachers and admins see them and can mark them seen, which the parent then sees.
+create table if not exists absences (
+  id integer generated always as identity primary key,
+  school_id integer not null references schools(id) on delete cascade,
+  student_id integer not null references students(id) on delete cascade,
+  reported_by integer references users(id) on delete set null,
+  kind text not null check (kind in ('absent','late','early')),
+  start_date date not null,
+  end_date date not null,
+  at_time text check (at_time ~ '^[0-2][0-9]:[0-5][0-9]$'),
+  reason text not null check (reason in ('sick','appointment','family','other')),
+  note text check (length(note) <= 500),
+  created_at timestamptz not null default now(),
+  seen_by integer references users(id) on delete set null,
+  seen_at timestamptz,
+  check (end_date >= start_date)
+);
+create index if not exists absences_student_idx on absences (student_id, start_date);
+create index if not exists absences_school_idx on absences (school_id, end_date);
+
 -- Supabase exposes the public schema through its Data API. The app talks to Postgres
 -- directly, so turn on row level security with no policies: that API can read nothing.
 alter table schools enable row level security;
@@ -162,10 +260,14 @@ alter table teacher_classes enable row level security;
 alter table students enable row level security;
 alter table parent_students enable row level security;
 alter table posts enable row level security;
-alter table post_likes enable row level security;
+alter table post_reactions enable row level security;
 alter table comments enable row level security;
 alter table password_tokens enable row level security;
 alter table post_reads enable row level security;
 alter table email_log enable row level security;
 alter table conversations enable row level security;
 alter table messages enable row level security;
+alter table event_rsvps enable row level security;
+alter table consent_responses enable row level security;
+alter table push_subscriptions enable row level security;
+alter table absences enable row level security;

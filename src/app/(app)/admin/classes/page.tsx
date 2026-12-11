@@ -5,6 +5,7 @@ import { createClass, createStudent, deleteClass, deleteStudent } from "@/lib/ac
 import { InlineForm } from "@/components/admin/inline-form";
 import { ConfirmDelete } from "@/components/admin/confirm-button";
 import { Avatar } from "@/components/avatar";
+import { MobileReveal } from "@/components/admin/mobile-reveal";
 
 export default async function ClassesPage() {
   const admin = await requireUser(["ADMIN"]);
@@ -17,12 +18,15 @@ export default async function ClassesPage() {
         Parents see posts for their children&apos;s classes. Teachers see and post to the classes they teach.
       </p>
 
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-        <section className="card p-5">
+      <div className="mt-6 grid grid-cols-2 gap-3 md:gap-4">
+        <MobileReveal label="New class" startOpen={classes.length === 0}>
+        <section className="card h-full p-5">
           <h2 className="mb-3 text-sm font-semibold text-slate-900">New class</h2>
           <InlineForm action={createClass} placeholder="e.g. Grade 7A" button="Add class" />
         </section>
-        <section className="card p-5">
+        </MobileReveal>
+        <MobileReveal label="New student">
+        <section className="card h-full p-5">
           <h2 className="mb-3 text-sm font-semibold text-slate-900">New student</h2>
           {options.length === 0 ? (
             <p className="text-sm text-slate-500">Create a class first.</p>
@@ -37,6 +41,7 @@ export default async function ClassesPage() {
             </InlineForm>
           )}
         </section>
+        </MobileReveal>
       </div>
 
       <div className="mt-6 grid gap-5 md:grid-cols-2 xl:grid-cols-3">

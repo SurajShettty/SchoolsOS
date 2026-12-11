@@ -1,8 +1,33 @@
 import "server-only";
 import { sql } from "./db";
 import type { CurrentUser, Role } from "./auth";
+import type { Reaction, ReactionSummary } from "./reactions";
 
-export type PostType = "UPDATE" | "ANNOUNCEMENT" | "EVENT";
+export type PostType = "UPDATE" | "ANNOUNCEMENT" | "EVENT" | "PERMISSION";
+export type ConsentAnswer = "yes" | "no";
+export type RsvpStatus = "going" | "not_going";
+export type RsvpSummary = { going: number; notGoing: number; mine: RsvpStatus | null; closed: boolean };
+
+/** One of the viewer's children on a permission slip. */
+export type ConsentChild = {
+  studentId: number;
+  name: string;
+  className: string | null;
+  answer: ConsentAnswer | null;
+  answeredBy: string | null;
+  answeredByMe: boolean;
+  answeredAt: string | null;
+};
+
+export type ConsentView = {
+  respondBy: string | null;
+  /** Past the reply-by date: answers are locked. */
+  closed: boolean;
+  /** Parents: their children this slip is about. */
+  children: ConsentChild[];
+  /** Staff who may see responses: counts across every child the slip covers. */
+  summary: { yes: number; no: number; total: number } | null;
+};
 
 export type ClassRow = { id: number; name: string };
 
@@ -27,9 +52,14 @@ export type PostView = {
   author: { id: number; name: string; role: Role; title: string | null };
   classId: number | null;
   className: string | null;
-  likeCount: number;
-  likedByMe: boolean;
+  reactions: ReactionSummary;
   comments: CommentView[];
+  /** Events only. */
+  rsvp: RsvpSummary | null;
+  /** Posts that ask parents for permission: slips, and events that ask. */
+  consent: ConsentView | null;
+  /** IANA zone the post was written in; dates are shown in it. */
+  timeZone: string | null;
 };
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
@@ -53,9 +83,10 @@ export async function visibleClassIds(user: CurrentUser): Promise<number[] | nul
  * Synchronous on purpose: returning a query fragment from an async function would run it.
  */
 function visibility(user: CurrentUser, ids: number[] | null) {
+  // created_at is the publish time: scheduled posts stay hidden until then.
   return ids === null
-    ? sql`p.school_id = ${user.schoolId}`
-    : sql`p.school_id = ${user.schoolId} and (p.class_id is null or p.class_id = any(${ids}::int[]))`;
+    ? sql`p.school_id = ${user.schoolId} and p.created_at <= now()`
+    : sql`p.school_id = ${user.schoolId} and p.created_at <= now() and (p.class_id is null or p.class_id = any(${ids}::int[]))`;
 }
 
 export async function canSeePost(user: CurrentUser, postId: number): Promise<boolean> {
@@ -93,31 +124,47 @@ type PostRow = {
   author_title: string | null;
   class_id: number | null;
   class_name: string | null;
-  like_count: number;
-  liked: boolean;
+  reaction_counts: Partial<Record<Reaction, number>> | null;
+  my_reaction: Reaction | null;
+  respond_by: Date | null;
+  needs_consent: boolean;
+  time_zone: string | null;
+  rsvp_going: number;
+  rsvp_not_going: number;
+  my_rsvp: RsvpStatus | null;
 };
 
 export async function getFeed(
   user: CurrentUser,
   filter: { type?: PostType; classId?: number; postId?: number } = {},
 ): Promise<PostView[]> {
+  const classIds = await visibleClassIds(user);
   const rows = await sql<PostRow[]>`
     select p.id, p.type, p.title, p.body, p.image, p.event_at, p.event_location, p.pinned, p.created_at, p.edited_at,
+           p.respond_by, p.needs_consent, p.time_zone,
            p.author_id, u.name as author_name, u.role as author_role, u.title as author_title,
            p.class_id, c.name as class_name,
-           (select count(*)::int from post_likes l where l.post_id = p.id) as like_count,
-           exists (select 1 from post_likes l where l.post_id = p.id and l.user_id = ${user.id}) as liked
+           (select json_object_agg(x.reaction, x.n) from (
+              select reaction, count(*)::int as n from post_reactions pr where pr.post_id = p.id group by reaction
+            ) x) as reaction_counts,
+           (select pr.reaction from post_reactions pr where pr.post_id = p.id and pr.user_id = ${user.id}) as my_reaction,
+           (select count(*)::int from event_rsvps r where r.post_id = p.id and r.status = 'going') as rsvp_going,
+           (select count(*)::int from event_rsvps r where r.post_id = p.id and r.status = 'not_going') as rsvp_not_going,
+           (select r.status from event_rsvps r where r.post_id = p.id and r.user_id = ${user.id}) as my_rsvp
     from posts p
     join users u on u.id = p.author_id
     left join classes c on c.id = p.class_id
-    where ${visibility(user, await visibleClassIds(user))}
-      ${filter.type ? sql`and p.type = ${filter.type}` : sql``}
+    where ${visibility(user, classIds)}
+      ${filter.type === "PERMISSION" ? sql`and p.needs_consent` : filter.type ? sql`and p.type = ${filter.type}` : sql``}
       ${filter.classId ? sql`and p.class_id = ${filter.classId}` : sql``}
       ${filter.postId ? sql`and p.id = ${filter.postId}` : sql``}
     order by p.pinned desc, p.created_at desc
     limit 50`;
 
-  const comments = await commentsFor(rows.map((r) => r.id));
+  const [comments, consent] = await Promise.all([
+    commentsFor(rows.map((r) => r.id)),
+    consentFor(user, classIds, rows.filter((r) => r.needs_consent)),
+  ]);
 
   return rows.map((r) => ({
     id: r.id,
@@ -133,9 +180,223 @@ export async function getFeed(
     author: { id: r.author_id, name: r.author_name, role: r.author_role, title: r.author_title || null },
     classId: r.class_id,
     className: r.class_name,
-    likeCount: r.like_count,
-    likedByMe: r.liked,
+    reactions: {
+      counts: r.reaction_counts ?? {},
+      total: Object.values(r.reaction_counts ?? {}).reduce((a, b) => a + b, 0),
+      mine: r.my_reaction,
+    },
     comments: comments.get(r.id) ?? [],
+    rsvp:
+      r.type === "EVENT"
+        ? { going: r.rsvp_going, notGoing: r.rsvp_not_going, mine: r.my_rsvp, closed: !!r.event_at && r.event_at.getTime() < Date.now() }
+        : null,
+    consent: consent.get(r.id) ?? null,
+    timeZone: r.time_zone,
+  }));
+}
+
+/** Whether this user may see who has answered a permission slip: admins, its author, and teachers of its class. */
+export function canSeeConsent(
+  user: CurrentUser,
+  post: { author_id: number; class_id: number | null },
+  teacherClassIds: number[] | null,
+): boolean {
+  if (user.role === "ADMIN" || post.author_id === user.id) return true;
+  return user.role === "TEACHER" && post.class_id !== null && !!teacherClassIds?.includes(post.class_id);
+}
+
+/** Students a permission slip covers: its class, or the whole school. */
+// Expects the posts table aliased as "p". A fresh fragment each call; never await it.
+const slipStudents = () => sql`join students s on s.school_id = p.school_id and (p.class_id is null or s.class_id = p.class_id)`;
+
+async function consentFor(
+  user: CurrentUser,
+  classIds: number[] | null,
+  posts: { id: number; author_id: number; class_id: number | null; respond_by: Date | null }[],
+): Promise<Map<number, ConsentView>> {
+  const map = new Map<number, ConsentView>();
+  if (!posts.length) return map;
+  const now = Date.now();
+  for (const p of posts) {
+    map.set(p.id, {
+      respondBy: iso(p.respond_by),
+      closed: !!p.respond_by && p.respond_by.getTime() < now,
+      children: [],
+      summary: null,
+    });
+  }
+
+  if (user.role === "PARENT") {
+    const rows = await sql<
+      { post_id: number; student_id: number; name: string; class_name: string | null; answer: ConsentAnswer | null;
+        answered_at: Date | null; parent_id: number | null; answered_by: string | null }[]
+    >`
+      select p.id as post_id, s.id as student_id, s.name, c.name as class_name,
+             r.answer, r.answered_at, r.parent_id, u.name as answered_by
+      from posts p
+      ${slipStudents()}
+      join parent_students ps on ps.student_id = s.id and ps.parent_id = ${user.id}
+      left join classes c on c.id = s.class_id
+      left join consent_responses r on r.post_id = p.id and r.student_id = s.id
+      left join users u on u.id = r.parent_id
+      where p.id = any(${posts.map((p) => p.id)}::int[])
+      order by s.name`;
+    for (const r of rows) {
+      map.get(r.post_id)!.children.push({
+        studentId: r.student_id,
+        name: r.name,
+        className: r.class_name,
+        answer: r.answer,
+        answeredBy: r.answered_by,
+        answeredByMe: r.parent_id === user.id,
+        answeredAt: iso(r.answered_at),
+      });
+    }
+    return map;
+  }
+
+  const staffIds = posts.filter((p) => canSeeConsent(user, p, classIds)).map((p) => p.id);
+  if (staffIds.length) {
+    const counts = await sql<{ post_id: number; total: number; yes: number; no: number }[]>`
+      select p.id as post_id, count(s.id)::int as total,
+             count(r.student_id) filter (where r.answer = 'yes')::int as yes,
+             count(r.student_id) filter (where r.answer = 'no')::int as no
+      from posts p
+      ${slipStudents()}
+      left join consent_responses r on r.post_id = p.id and r.student_id = s.id
+      where p.id = any(${staffIds}::int[])
+      group by p.id`;
+    for (const id of staffIds) map.get(id)!.summary = { yes: 0, no: 0, total: 0 };
+    for (const c of counts) map.get(c.post_id)!.summary = { yes: c.yes, no: c.no, total: c.total };
+  }
+  return map;
+}
+
+export type ConsentDetails = {
+  title: string;
+  respondBy: string | null;
+  wholeSchool: boolean;
+  lastReminderAt: string | null;
+  students: {
+    id: number;
+    name: string;
+    className: string | null;
+    answer: ConsentAnswer | null;
+    answeredBy: string | null;
+    answeredAt: string | null;
+    /** Linked parents; `seen` is whether they've opened the post. */
+    parents: { id: number; name: string; email: string; seen: boolean }[];
+  }[];
+};
+
+/** Every child a permission slip covers, with their answer and parents. Check access before calling. */
+export async function consentDetails(postId: number): Promise<ConsentDetails | null> {
+  const [post] = await sql<
+    { title: string | null; body: string; respond_by: Date | null; class_id: number | null; consent_reminder_at: Date | null }[]
+  >`select title, body, respond_by, class_id, consent_reminder_at from posts where id = ${postId} and needs_consent`;
+  if (!post) return null;
+  const students = await sql<ConsentDetails["students"]>`
+    select s.id, s.name, c.name as "className", r.answer, u.name as "answeredBy", r.answered_at as "answeredAt",
+      coalesce((select json_agg(json_build_object(
+                  'id', pu.id, 'name', pu.name, 'email', pu.email,
+                  'seen', exists (select 1 from post_reads pr where pr.post_id = p.id and pr.user_id = pu.id)
+                ) order by pu.name)
+                from parent_students ps join users pu on pu.id = ps.parent_id where ps.student_id = s.id), '[]') as parents
+    from posts p
+    ${slipStudents()}
+    left join classes c on c.id = s.class_id
+    left join consent_responses r on r.post_id = p.id and r.student_id = s.id
+    left join users u on u.id = r.parent_id
+    where p.id = ${postId}
+    order by c.name nulls last, s.name`;
+  return {
+    title: post.title || post.body.slice(0, 60),
+    respondBy: iso(post.respond_by),
+    wholeSchool: post.class_id === null,
+    lastReminderAt: iso(post.consent_reminder_at),
+    students: students.map((s) => ({ ...s, answeredAt: s.answeredAt ? new Date(s.answeredAt).toISOString() : null })),
+  };
+}
+
+export type PendingConsent = { postId: number; title: string; respondBy: string | null; timeZone: string | null; children: string[] };
+
+/** Open permission slips where this parent still has a child to answer for. */
+export async function pendingConsents(parentId: number): Promise<PendingConsent[]> {
+  const rows = await sql<
+    { post_id: number; title: string | null; body: string; respond_by: Date | null; time_zone: string | null; child: string }[]
+  >`
+    select p.id as post_id, p.title, p.body, p.respond_by, p.time_zone, s.name as child
+    from posts p
+    ${slipStudents()}
+    join parent_students ps on ps.student_id = s.id and ps.parent_id = ${parentId}
+    left join consent_responses r on r.post_id = p.id and r.student_id = s.id
+    where p.needs_consent and p.created_at <= now() and r.student_id is null and (p.respond_by is null or p.respond_by > now())
+    order by p.respond_by asc nulls last, p.created_at desc, s.name`;
+  const map = new Map<number, PendingConsent>();
+  for (const r of rows) {
+    const item = map.get(r.post_id) ?? {
+      postId: r.post_id, title: r.title || r.body.slice(0, 60), respondBy: iso(r.respond_by), timeZone: r.time_zone, children: [],
+    };
+    item.children.push(r.child);
+    map.set(r.post_id, item);
+  }
+  return [...map.values()];
+}
+
+export type Reactor = { id: number; name: string; role: Role; reaction: Reaction };
+
+/** Who reacted to a post, newest first. Check the viewer can see the post before calling. */
+export async function reactionsFor(postId: number): Promise<Reactor[]> {
+  return plain(await sql<Reactor[]>`
+    select u.id, u.name, u.role, pr.reaction from post_reactions pr join users u on u.id = pr.user_id
+    where pr.post_id = ${postId} order by pr.created_at desc`);
+}
+
+export type ScheduledPost = {
+  id: number;
+  type: PostType;
+  title: string | null;
+  body: string;
+  image: string | null;
+  publishAt: string;
+  timeZone: string | null;
+  className: string | null;
+  author: { id: number; name: string };
+  /** For the edit dialog. */
+  eventAt: string | null;
+  eventLocation: string | null;
+  respondBy: string | null;
+  needsConsent: boolean;
+};
+
+/** Posts waiting to go live: a teacher's own, or for admins the whole school's. Soonest first. */
+export async function scheduledPosts(user: CurrentUser): Promise<ScheduledPost[]> {
+  if (user.role === "PARENT") return [];
+  const rows = await sql<
+    { id: number; type: PostType; title: string | null; body: string; image: string | null; created_at: Date;
+      time_zone: string | null; class_name: string | null; author_id: number; author_name: string;
+      event_at: Date | null; event_location: string | null; respond_by: Date | null; needs_consent: boolean }[]
+  >`
+    select p.id, p.type, p.title, p.body, p.image, p.created_at, p.time_zone, c.name as class_name,
+           p.author_id, u.name as author_name, p.event_at, p.event_location, p.respond_by, p.needs_consent
+    from posts p join users u on u.id = p.author_id left join classes c on c.id = p.class_id
+    where p.school_id = ${user.schoolId} and p.created_at > now()
+      ${user.role === "ADMIN" ? sql`` : sql`and p.author_id = ${user.id}`}
+    order by p.created_at asc`;
+  return rows.map((r) => ({
+    id: r.id,
+    type: r.type,
+    title: r.title || null,
+    body: r.body,
+    image: r.image,
+    publishAt: r.created_at.toISOString(),
+    timeZone: r.time_zone,
+    className: r.class_name,
+    author: { id: r.author_id, name: r.author_name },
+    eventAt: iso(r.event_at),
+    eventLocation: r.event_location || null,
+    respondBy: iso(r.respond_by),
+    needsConsent: r.needs_consent,
   }));
 }
 
@@ -162,13 +423,13 @@ async function commentsFor(postIds: number[]): Promise<Map<number, CommentView[]
   return map;
 }
 
-export type EventView = { id: number; title: string; eventAt: string; location: string | null; className: string | null };
+export type EventView = { id: number; title: string; eventAt: string; location: string | null; className: string | null; timeZone: string | null };
 
 export async function upcomingEvents(user: CurrentUser, limit = 5): Promise<EventView[]> {
   const rows = await sql<
-    { id: number; title: string | null; body: string; event_at: Date; event_location: string | null; class_name: string | null }[]
+    { id: number; title: string | null; body: string; event_at: Date; event_location: string | null; class_name: string | null; time_zone: string | null }[]
   >`
-    select p.id, p.title, p.body, p.event_at, p.event_location, c.name as class_name
+    select p.id, p.title, p.body, p.event_at, p.event_location, c.name as class_name, p.time_zone
     from posts p left join classes c on c.id = p.class_id
     where ${visibility(user, await visibleClassIds(user))} and p.type = 'EVENT' and p.event_at >= now()
     order by p.event_at asc limit ${limit}`;
@@ -178,6 +439,7 @@ export async function upcomingEvents(user: CurrentUser, limit = 5): Promise<Even
     eventAt: r.event_at.toISOString(),
     location: r.event_location || null,
     className: r.class_name,
+    timeZone: r.time_zone,
   }));
 }
 
@@ -339,4 +601,39 @@ export async function receiptCounts(postIds: number[]): Promise<Map<number, { se
     group by p.id`;
   for (const r of rows) map.set(r.post_id, { seen: r.seen, total: r.total });
   return map;
+}
+
+// ---------- Event RSVPs ----------
+
+export type RsvpDetails = {
+  going: { id: number; name: string; role: Role }[];
+  notGoing: { id: number; name: string; role: Role }[];
+  /** Parents who can see the event but haven't answered. */
+  noReply: { id: number; name: string }[];
+};
+
+export async function rsvpDetails(postId: number): Promise<RsvpDetails> {
+  const rows = await sql<{ id: number; name: string; role: Role; status: RsvpStatus }[]>`
+    select u.id, u.name, u.role, r.status from event_rsvps r join users u on u.id = r.user_id
+    where r.post_id = ${postId} order by u.name`;
+  const answered = new Set(rows.map((r) => r.id));
+  const parents = (await postAudience(postId)).filter((u) => u.role === "PARENT" && !answered.has(u.id));
+  const pick = (s: RsvpStatus) => rows.filter((r) => r.status === s).map(({ id, name, role }) => ({ id, name, role }));
+  return { going: pick("going"), notGoing: pick("not_going"), noReply: parents.map(({ id, name }) => ({ id, name })) };
+}
+
+// ---------- New school setup ----------
+
+export type SetupProgress = { classes: number; students: number; teachers: number; parents: number; posts: number };
+
+/** What a school has so far, for the admin's getting-started checklist. */
+export async function setupProgress(schoolId: number): Promise<SetupProgress> {
+  const [row] = await sql<SetupProgress[]>`
+    select
+      (select count(*)::int from classes where school_id = ${schoolId}) as classes,
+      (select count(*)::int from students where school_id = ${schoolId}) as students,
+      (select count(*)::int from users where school_id = ${schoolId} and role = 'TEACHER') as teachers,
+      (select count(*)::int from users where school_id = ${schoolId} and role = 'PARENT') as parents,
+      (select count(*)::int from posts where school_id = ${schoolId}) as posts`;
+  return row;
 }

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { sql } from "./db";
 import { getCurrentUser, requireUser } from "./auth";
 import { appUrl, messageEmail, sendEmails } from "./email";
+import { sendPush } from "./push";
 import {
   canMessage,
   getConversation,
@@ -68,6 +69,11 @@ export async function sendMessage(
       const [to] = await sql<{ email: string; name: string; notify: string }[]>`
         select email, name, notify from users where id = ${conv.other.id}`;
       if (!to || to.notify === "none") return;
+      // Like the email, the notification leaves the message out: lock screens are easy to read over a shoulder.
+      await sendPush([{
+        userId: conv.other.id,
+        payload: { title: user.name, body: `New message about ${conv.student.name}`, url: `/messages/${conversationId}`, tag: `conversation-${conversationId}` },
+      }]);
       await sendEmails([
         messageEmail({
           to: to.email,

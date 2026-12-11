@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>You're offline · SchoolsOS</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box;
+      background: #f5f6fa; color: #0f172a; text-align: center;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    main { max-width: 320px; }
+    svg { display: block; margin: 0 auto; }
+    h1 { font-size: 20px; margin: 20px 0 8px; letter-spacing: -0.01em; }
+    p { margin: 0; color: #64748b; font-size: 15px; line-height: 1.5; }
+    button {
+      margin-top: 24px; border: 0; border-radius: 12px; padding: 12px 20px; width: 100%;
+      background: #4f46e5; color: #fff; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" aria-hidden="true" viewBox="0 0 512 512"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><rect width="512" height="512" rx="112.64" fill="url(#g)"/><g transform="translate(76.80000000000001 85.76) scale(14.933333333333332)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></g></svg>
+    <h1>You're offline</h1>
+    <p>SchoolsOS needs an internet connection. We'll reload as soon as you're back online.</p>
+    <button type="button" onclick="location.reload()">Try again</button>
+  </main>
+  <script>
+    // Reload when the connection returns. Phones don't always report it, so also check every few seconds.
+    addEventListener("online", () => location.reload());
+    setInterval(() => {
+      fetch("/offline.html", { method: "HEAD", cache: "no-store" }).then((r) => r.ok && location.reload(), () => {});
+    }, 5000);
+  </script>
+</body>
+</html>

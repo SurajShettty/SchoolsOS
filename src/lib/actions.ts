@@ -8,13 +8,21 @@ import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { sql, uploadImage, deleteImages } from "./db";
 import { createSession, destroySession, getCurrentUser, requireUser, SESSION_COOKIE, type Role } from "./auth";
-import { canSeePost, postableClasses, postAudience, postReceipts, type PostType, type ReceiptView } from "./queries";
+import {
+  canSeeConsent, canSeePost, consentDetails, postableClasses, postReceipts, reactionsFor, rsvpDetails, visibleClassIds,
+  type Reactor,
+  type ConsentAnswer, type ConsentDetails, type PostType, type ReceiptView, type RsvpDetails, type RsvpStatus,
+} from "./queries";
 import { appUrl, postEmail, resetEmail, sendEmails, type PostEmailInfo } from "./email";
+import { postPush, sendPush } from "./push";
+import { validTimeZone } from "./format";
+import { REACTION_KEYS, type Reaction } from "./reactions";
+import { publishDuePosts, sendPostEmails, slipChildrenByParent } from "./publish";
 import { consumeToken, createPasswordToken } from "./tokens";
 import { buildInvites, sendInvites } from "./invites";
 import { previewImport, runImport, type ImportKind, type ImportPlan } from "./csv-import";
 
-export type FormState = { error?: string; ok?: boolean; at?: number; invited?: boolean };
+export type FormState = { error?: string; ok?: boolean; at?: number; invited?: boolean; scheduledFor?: string };
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
 
@@ -35,6 +43,60 @@ export async function login(_: FormState, fd: FormData): Promise<FormState> {
   }
   await createSession(user.id);
   redirect(safeNext(str(fd, "next")));
+}
+
+/**
+ * School signup: a new school gets its own space, and the person signing up becomes its first admin.
+ * Everything else (classes, teachers, parents) is added from inside the app.
+ */
+export async function signUpSchool(_: FormState, fd: FormData): Promise<FormState> {
+  // Bots fill in every field; people never see this one.
+  if (str(fd, "website")) return { error: "Something went wrong. Please try again." };
+  const schoolName = str(fd, "schoolName");
+  const name = str(fd, "name");
+  const title = str(fd, "title");
+  const email = str(fd, "email").toLowerCase();
+  if (schoolName.length < 3) return { error: "Enter your school's full name." };
+  if (schoolName.length > 120) return { error: "Keep the school name under 120 characters." };
+  if (!name) return { error: "Enter your name." };
+  if (name.length > 100) return { error: "Keep your name under 100 characters." };
+  if (title.length > 60) return { error: "Keep your role under 60 characters." };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return { error: "Enter a valid email address." };
+  const problem = checkNewPassword(fd);
+  if (problem) return { error: problem };
+
+  const hash = await bcrypt.hash(String(fd.get("password")), 10);
+  let userId: number;
+  try {
+    userId = await sql.begin(async (tx) => {
+      const [school] = await tx<{ id: number }[]>`insert into schools (name, time_zone) values (${schoolName}, ${validTimeZone(str(fd, "tz")) ?? null}) returning id`;
+      const [user] = await tx<{ id: number }[]>`
+        insert into users (school_id, name, email, password_hash, role, title, must_change_password)
+        values (${school.id}, ${name}, ${email}, ${hash}, 'ADMIN', ${title || null}, false)
+        returning id`;
+      return user.id;
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) return { error: "That email already has a SchoolsOS account. Sign in instead, or use a different email." };
+    throw e;
+  }
+  await createSession(userId);
+  redirect("/?welcome=1");
+}
+
+/** Admins: the school's name and the short line shown under it. */
+export async function updateSchool(_: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireUser(["ADMIN"]);
+  const name = str(fd, "schoolName");
+  const tagline = str(fd, "tagline");
+  if (name.length < 3) return { error: "Enter the school's full name." };
+  if (name.length > 120) return { error: "Keep the school name under 120 characters." };
+  if (tagline.length > 140) return { error: "Keep the tagline under 140 characters." };
+  const timeZone = validTimeZone(str(fd, "timeZone"));
+  if (!timeZone) return { error: "Choose the school's time zone." };
+  await sql`update schools set name = ${name}, tagline = ${tagline || null}, time_zone = ${timeZone} where id = ${admin.schoolId}`;
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now() };
 }
 
 /** Only allow redirects to paths on this site. */
@@ -149,10 +211,55 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 /** Stored image paths look like "/uploads/<name>"; the file in the bucket is <name>. */
 const imageName = (image: string) => image.split("/").pop()!;
 
-type PostContent = { title: string | null; body: string; eventAt: Date | null; eventLocation: string | null };
+type PostContent = {
+  title: string | null;
+  body: string;
+  eventAt: Date | null;
+  eventLocation: string | null;
+  respondBy: Date | null;
+  /** Asks each child's parents for a yes or no: permission slips always, events when the poster chose to. */
+  needsConsent: boolean;
+  timeZone: string | null;
+};
 
-/** Validate the text and event fields shared by new and edited posts. */
-function readPostContent(fd: FormData, type: PostType): PostContent | { error: string } {
+const POST_TYPES: PostType[] = ["UPDATE", "ANNOUNCEMENT", "EVENT", "PERMISSION"];
+
+/** Offset of `timeZone` from UTC at instant `ms`, in milliseconds. */
+function zoneOffset(ms: number, timeZone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).formatToParts(ms).map((p) => [p.type, Number(p.value)]),
+  );
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ms / 1000) * 1000;
+}
+
+/**
+ * Reads a datetime-local value ("2026-12-14T10:30") as wall-clock time in the
+ * poster's IANA time zone, daylight saving included. Falls back to the
+ * server's zone when the browser didn't send a valid one.
+ */
+function parseLocalDateTime(value: string, timeZone: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!m) return null;
+  const [, y, mo, d, h, mi] = m.map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  try {
+    let t = wall - zoneOffset(wall, timeZone);
+    t = wall - zoneOffset(t, timeZone); // second pass settles DST edges
+    return new Date(t);
+  } catch {
+    const local = new Date(y, mo - 1, d, h, mi);
+    return isNaN(local.getTime()) ? null : local;
+  }
+}
+
+/**
+ * Validate the text, event and permission fields shared by new and edited posts.
+ * `needsConsent` comes from the form for new posts and from the post itself when editing.
+ */
+function readPostContent(fd: FormData, type: PostType, isNew: boolean, needsConsent: boolean): PostContent | { error: string } {
   const title = str(fd, "title") || null;
   const body = str(fd, "body");
   if (!body) return { error: "Write something before posting." };
@@ -163,12 +270,49 @@ function readPostContent(fd: FormData, type: PostType): PostContent | { error: s
   let eventLocation: string | null = null;
   if (type === "EVENT") {
     if (!title) return { error: "Events need a title." };
-    const when = str(fd, "eventAt");
-    eventAt = new Date(when);
-    if (!when || isNaN(eventAt.getTime())) return { error: "Choose a date and time for the event." };
+    eventAt = parseLocalDateTime(str(fd, "eventAt"), str(fd, "tz"));
+    if (!eventAt) return { error: "Choose a date and time for the event." };
     eventLocation = str(fd, "eventLocation") || null;
   }
-  return { title, body, eventAt, eventLocation };
+
+  let respondBy: Date | null = null;
+  if (needsConsent) {
+    if (type === "PERMISSION" && !title) return { error: "Say what you're asking permission for in the title." };
+    const day = str(fd, "respondBy");
+    if (day) {
+      // A reply-by date means the end of that day where the teacher is.
+      respondBy = /^\d{4}-\d{2}-\d{2}$/.test(day) ? parseLocalDateTime(`${day}T23:59`, str(fd, "tz")) : null;
+      if (!respondBy) return { error: "Choose a valid reply-by date." };
+      if (eventAt && respondBy > eventAt) {
+        // Replying "by the day of the event" means until it starts.
+        if (respondBy.getTime() - eventAt.getTime() >= 864e5) return { error: "The reply-by date can't be after the event." };
+        respondBy = eventAt;
+      }
+      if (isNew && respondBy.getTime() < Date.now()) return { error: "The reply-by date has already passed." };
+    } else if (eventAt) {
+      // Without a date, parents can answer until the event starts.
+      respondBy = eventAt;
+    }
+  }
+  return { title, body, eventAt, eventLocation, respondBy, needsConsent, timeZone: validTimeZone(str(fd, "tz")) ?? null };
+}
+
+const MAX_SCHEDULE_DAYS = 90;
+
+/**
+ * Read the optional "publishAt" field (datetime-local, in the poster's zone).
+ * Returns null to publish now, a future Date to schedule, or an error.
+ */
+function readPublishAt(fd: FormData, content: PostContent): Date | null | { error: string } {
+  const value = str(fd, "publishAt");
+  if (!value) return null;
+  const at = parseLocalDateTime(value, str(fd, "tz"));
+  if (!at) return { error: "Choose a valid date and time to publish." };
+  if (at.getTime() < Date.now() + 60_000) return { error: "Pick a publish time in the future, or post it now." };
+  if (at.getTime() > Date.now() + MAX_SCHEDULE_DAYS * 864e5) return { error: `Posts can be scheduled up to ${MAX_SCHEDULE_DAYS} days ahead.` };
+  if (content.eventAt && at >= content.eventAt) return { error: "Publish the post before the event starts." };
+  if (content.respondBy && at >= content.respondBy) return { error: "Publish the post before its reply-by date." };
+  return at;
 }
 
 /** Upload the form's "image" file, if any. Returns its stored path, null for no file, or an error. */
@@ -192,11 +336,12 @@ export async function createPost(_: FormState, fd: FormData): Promise<FormState>
   const user = await requireUser(["ADMIN", "TEACHER"]);
 
   const type = str(fd, "type") as PostType;
-  if (!["UPDATE", "ANNOUNCEMENT", "EVENT"].includes(type)) return { error: "Pick a post type." };
+  if (!POST_TYPES.includes(type)) return { error: "Pick a post type." };
 
-  const content = readPostContent(fd, type);
+  const needsConsent = type === "PERMISSION" || (type === "EVENT" && fd.get("askConsent") === "on");
+  const content = readPostContent(fd, type, true, needsConsent);
   if ("error" in content) return content;
-  const { title, body, eventAt, eventLocation } = content;
+  const { title, body, eventAt, eventLocation, respondBy, timeZone } = content;
 
   const audience = str(fd, "audience");
   let classId: number | null = null;
@@ -207,30 +352,46 @@ export async function createPost(_: FormState, fd: FormData): Promise<FormState>
     }
   }
 
+  const publishAt = readPublishAt(fd, content);
+  if (publishAt && "error" in publishAt) return publishAt;
+
   const image = await storeImage(fd);
   if (image && typeof image === "object") return image;
 
   const pinned = user.role === "ADMIN" && fd.get("pinned") === "on";
 
+  // created_at is when the post goes live; a scheduled post's emails wait for publishDuePosts.
   const [created] = await sql<{ id: number }[]>`
-    insert into posts (school_id, author_id, class_id, type, title, body, image, event_at, event_location, pinned)
-    values (${user.schoolId}, ${user.id}, ${classId}, ${type}, ${title}, ${body}, ${image}, ${eventAt}, ${eventLocation}, ${pinned})
+    insert into posts (school_id, author_id, class_id, type, title, body, image, event_at, event_location, pinned, respond_by,
+                       needs_consent, time_zone, created_at, notified_at)
+    values (${user.schoolId}, ${user.id}, ${classId}, ${type}, ${title}, ${body}, ${image}, ${eventAt}, ${eventLocation}, ${pinned},
+            ${respondBy}, ${needsConsent}, ${timeZone}, coalesce(${publishAt}, now()), ${publishAt ? null : sql`now()`})
     returning id`;
 
-  const baseUrl = await appUrl();
-  const className = classId ? ((await postableClasses(user)).find((c) => c.id === classId)?.name ?? null) : null;
-  const info: PostEmailInfo = { id: created!.id, type, title, body, authorName: user.name, className, eventAt, eventLocation };
-  // Email the audience after responding, so posting stays fast.
-  after(async () => {
-    const important = type !== "UPDATE";
-    const recipients = (await postAudience(info.id)).filter(
-      (u) => u.id !== user.id && (u.notify === "all" || (u.notify === "important" && important)),
-    );
-    await sendEmails(
-      recipients.map((u) => postEmail({ to: u.email, post: info, schoolName: user.schoolName, schoolId: user.schoolId, baseUrl })),
-    );
-  });
+  if (!publishAt) {
+    const baseUrl = await appUrl();
+    // Email the audience after responding, so posting stays fast.
+    after(() => sendPostEmails(created!.id, baseUrl));
+  }
 
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now(), scheduledFor: publishAt?.toISOString() };
+}
+
+/** Whether the signed-in user may manage this scheduled post (its author or an admin). */
+async function canManageScheduled(postId: number): Promise<boolean> {
+  const user = await requireUser(["ADMIN", "TEACHER"]);
+  const [post] = await sql<{ author_id: number }[]>`
+    select author_id from posts where id = ${postId} and school_id = ${user.schoolId} and created_at > now()`;
+  return !!post && (user.role === "ADMIN" || post.author_id === user.id);
+}
+
+/** Publish a scheduled post right away. */
+export async function publishNow(postId: number): Promise<FormState> {
+  if (!(await canManageScheduled(postId))) return { error: "This post isn't scheduled any more." };
+  await sql`update posts set created_at = now() where id = ${postId} and created_at > now()`;
+  const baseUrl = await appUrl();
+  after(() => publishDuePosts(baseUrl));
   revalidatePath("/", "layout");
   return { ok: true, at: Date.now() };
 }
@@ -242,13 +403,22 @@ export async function createPost(_: FormState, fd: FormData): Promise<FormState>
  */
 export async function updatePost(postId: number, _: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser(["ADMIN", "TEACHER"]);
-  const [post] = await sql<{ author_id: number; type: PostType; image: string | null }[]>`
-    select author_id, type, image from posts where id = ${postId} and school_id = ${user.schoolId}`;
+  const [post] = await sql<{ author_id: number; type: PostType; image: string | null; scheduled: boolean; needs_consent: boolean }[]>`
+    select author_id, type, image, needs_consent, created_at > now() as scheduled from posts where id = ${postId} and school_id = ${user.schoolId}`;
   if (!post) return { error: "This post no longer exists." };
   if (user.role !== "ADMIN" && post.author_id !== user.id) return { error: "Only the author or an admin can edit this post." };
 
-  const content = readPostContent(fd, post.type);
+  const content = readPostContent(fd, post.type, false, post.needs_consent);
   if ("error" in content) return content;
+
+  // Still scheduled: the publish time can move too (it's required in the form).
+  let publishAt: Date | null = null;
+  if (post.scheduled) {
+    const at = readPublishAt(fd, content);
+    if (at && "error" in at) return at;
+    if (!at) return { error: "Choose when to publish, or use Publish now." };
+    publishAt = at;
+  }
 
   // Photo: keep it, remove it, or replace it with a new upload.
   const uploaded = await storeImage(fd);
@@ -256,10 +426,12 @@ export async function updatePost(postId: number, _: FormState, fd: FormData): Pr
   const removeImage = fd.get("removeImage") === "on";
   const image = uploaded ?? (removeImage ? null : post.image);
 
-  const { title, body, eventAt, eventLocation } = content;
+  const { title, body, eventAt, eventLocation, respondBy, timeZone } = content;
   await sql`
     update posts set title = ${title}, body = ${body}, event_at = ${eventAt}, event_location = ${eventLocation},
-                     image = ${image}, edited_at = now()
+                     respond_by = ${respondBy}, time_zone = coalesce(${timeZone}, time_zone),
+                     image = ${image},
+                     ${publishAt ? sql`created_at = ${publishAt}` : sql`edited_at = now()`}
     where id = ${postId}`;
   if (post.image && post.image !== image) await deleteImages([imageName(post.image)]);
 
@@ -284,14 +456,27 @@ export async function togglePin(postId: number) {
   revalidatePath("/", "layout");
 }
 
-export async function toggleLike(postId: number) {
+/** React to a post (replacing any earlier reaction), or remove your reaction with null. */
+export async function setReaction(postId: number, reaction: Reaction | null): Promise<FormState> {
   const user = await requireUser();
-  if (!(await canSeePost(user, postId))) return;
-  const removed = await sql`delete from post_likes where post_id = ${postId} and user_id = ${user.id}`;
-  if (removed.count === 0) {
-    await sql`insert into post_likes (post_id, user_id) values (${postId}, ${user.id}) on conflict do nothing`;
+  if (reaction !== null && !REACTION_KEYS.includes(reaction)) return { error: "Unknown reaction." };
+  if (!(await canSeePost(user, postId))) return { error: "Post not found." };
+  if (reaction === null) {
+    await sql`delete from post_reactions where post_id = ${postId} and user_id = ${user.id}`;
+  } else {
+    await sql`
+      insert into post_reactions (post_id, user_id, reaction) values (${postId}, ${user.id}, ${reaction})
+      on conflict (post_id, user_id) do update set reaction = excluded.reaction, created_at = now()`;
   }
   revalidatePath("/", "layout");
+  return { ok: true, at: Date.now() };
+}
+
+/** Who reacted to a post. Anyone who can see the post. */
+export async function getReactions(postId: number): Promise<Reactor[] | null> {
+  const user = await requireUser();
+  if (!(await canSeePost(user, postId))) return null;
+  return reactionsFor(postId);
 }
 
 export async function addComment(postId: number, _: FormState, fd: FormData): Promise<FormState> {
@@ -314,6 +499,127 @@ export async function deleteComment(commentId: number) {
   if (user.role !== "ADMIN" && row.user_id !== user.id) throw new Error("Not allowed");
   await sql`delete from comments where id = ${commentId}`;
   revalidatePath("/", "layout");
+}
+
+// ---------- Event RSVPs ----------
+
+/** Answer "going" / "not going" for an event, or clear the answer with null. */
+export async function setRsvp(postId: number, status: RsvpStatus | null): Promise<FormState> {
+  const user = await requireUser();
+  if (status !== null && status !== "going" && status !== "not_going") return { error: "Choose going or not going." };
+  if (!(await canSeePost(user, postId))) return { error: "Event not found." };
+  const [post] = await sql<{ type: PostType; author_id: number; event_at: Date | null }[]>`
+    select type, author_id, event_at from posts where id = ${postId}`;
+  if (!post || post.type !== "EVENT") return { error: "Only events take RSVPs." };
+  if (post.author_id === user.id) return { error: "You're organising this event." };
+  if (post.event_at && post.event_at.getTime() < Date.now()) return { error: "This event has already started." };
+
+  if (status === null) {
+    await sql`delete from event_rsvps where post_id = ${postId} and user_id = ${user.id}`;
+  } else {
+    await sql`
+      insert into event_rsvps (post_id, user_id, status) values (${postId}, ${user.id}, ${status})
+      on conflict (post_id, user_id) do update set status = excluded.status, updated_at = now()`;
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now() };
+}
+
+/** Who's going, not going, and which parents haven't replied. Author or admin only. */
+export async function getRsvpDetails(postId: number): Promise<RsvpDetails | null> {
+  const user = await requireUser(["ADMIN", "TEACHER"]);
+  const [post] = await sql<{ author_id: number; type: PostType }[]>`
+    select author_id, type from posts where id = ${postId} and school_id = ${user.schoolId}`;
+  if (!post || post.type !== "EVENT" || (user.role !== "ADMIN" && post.author_id !== user.id)) return null;
+  return rsvpDetails(postId);
+}
+
+// ---------- Permission slips ----------
+
+/** A parent answers yes or no for one of their children. Answers can change until the reply-by date. */
+export async function setConsent(postId: number, studentId: number, answer: ConsentAnswer): Promise<FormState> {
+  const user = await requireUser(["PARENT"]);
+  if (answer !== "yes" && answer !== "no") return { error: "Choose yes or no." };
+  const [row] = await sql<{ respond_by: Date | null }[]>`
+    select p.respond_by
+    from posts p
+    join students s on s.id = ${studentId} and s.school_id = p.school_id and (p.class_id is null or s.class_id = p.class_id)
+    join parent_students ps on ps.student_id = s.id and ps.parent_id = ${user.id}
+    where p.id = ${postId} and p.needs_consent and p.school_id = ${user.schoolId} and p.created_at <= now()`;
+  if (!row) return { error: "This form isn't for your child." };
+  if (row.respond_by && row.respond_by.getTime() < Date.now()) return { error: "Replies for this form have closed." };
+
+  await sql`
+    insert into consent_responses (post_id, student_id, answer, parent_id)
+    values (${postId}, ${studentId}, ${answer}, ${user.id})
+    on conflict (post_id, student_id) do update
+      set answer = excluded.answer, parent_id = excluded.parent_id, answered_at = now()`;
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now() };
+}
+
+/** Load a slip and check the signed-in staff member may see its responses. */
+async function staffSlip(postId: number) {
+  const user = await requireUser(["ADMIN", "TEACHER"]);
+  const [post] = await sql<
+    { author_id: number; author_name: string; class_id: number | null; class_name: string | null; type: PostType;
+      title: string | null; body: string; respond_by: Date | null; time_zone: string | null; consent_reminder_at: Date | null;
+      needs_consent: boolean; event_at: Date | null; event_location: string | null }[]
+  >`
+    select p.author_id, u.name as author_name, p.class_id, c.name as class_name, p.type, p.title, p.body,
+           p.respond_by, p.time_zone, p.consent_reminder_at, p.needs_consent, p.event_at, p.event_location
+    from posts p join users u on u.id = p.author_id left join classes c on c.id = p.class_id
+    where p.id = ${postId} and p.school_id = ${user.schoolId} and p.created_at <= now()`;
+  if (!post || !post.needs_consent || !canSeeConsent(user, post, await visibleClassIds(user))) return null;
+  return { user, post };
+}
+
+/** Every child the slip covers with their answer. Admins, the author and the class's teachers. */
+export async function getConsentDetails(postId: number): Promise<ConsentDetails | null> {
+  const slip = await staffSlip(postId);
+  if (!slip) return null;
+  const details = await consentDetails(postId);
+  // Parents' email addresses stay on the server.
+  return details && {
+    ...details,
+    students: details.students.map((s) => ({ ...s, parents: s.parents.map((p) => ({ ...p, email: "" })) })),
+  };
+}
+
+/** Email and notify the parents of children with no answer yet. At most every 12 hours. */
+export async function remindConsent(postId: number): Promise<FormState & { sent?: number }> {
+  const slip = await staffSlip(postId);
+  if (!slip) return { error: "You can't send reminders for this form." };
+  const { user, post } = slip;
+  if (post.respond_by && post.respond_by.getTime() < Date.now()) return { error: "Replies for this form have closed." };
+  if (post.consent_reminder_at && Date.now() - post.consent_reminder_at.getTime() < REMINDER_GAP_HOURS * 3600_000) {
+    return { error: `A reminder already went out in the last ${REMINDER_GAP_HOURS} hours.` };
+  }
+  const kids = await slipChildrenByParent(postId, true);
+  if (!kids.size) return { error: "No one left to remind: every child with a parent account has an answer." };
+  const parents = await sql<{ id: number; email: string }[]>`select id, email from users where id = any(${[...kids.keys()]}::int[])`;
+
+  await sql`update posts set consent_reminder_at = now() where id = ${postId}`;
+  const baseUrl = await appUrl();
+  const info: PostEmailInfo = {
+    id: postId, type: post.type, title: post.title, body: post.body, authorName: post.author_name, className: post.class_name,
+    eventAt: post.event_at, eventLocation: post.event_location, respondBy: post.respond_by, needsConsent: true, timeZone: post.time_zone,
+  };
+  after(() =>
+    Promise.all([
+      sendEmails(
+        parents.map((p) =>
+          postEmail({
+            to: p.email, post: info, schoolName: user.schoolName, schoolId: user.schoolId, baseUrl,
+            reminder: true, children: kids.get(p.id),
+          }),
+        ),
+      ),
+      sendPush(parents.map((p) => ({ userId: p.id, payload: postPush(info, { reminder: true, children: kids.get(p.id) }) }))),
+    ]),
+  );
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now(), sent: parents.length };
 }
 
 // ---------- Read receipts ----------
@@ -345,16 +651,18 @@ export async function getReceipts(postId: number): Promise<ReceiptView | null> {
 
 const REMINDER_GAP_HOURS = 12;
 
-/** Email the parents who haven't seen a post yet. Author or admin only; at most every 12 hours. */
+/** Email and notify the parents who haven't seen a post yet. Author or admin only; at most every 12 hours. */
 export async function remindUnread(postId: number): Promise<FormState> {
   const user = await requireUser(["ADMIN", "TEACHER"]);
   const [post] = await sql<
     { author_id: number; author_name: string; type: PostType; title: string | null; body: string; class_name: string | null;
-      event_at: Date | null; event_location: string | null; last_reminder_at: Date | null }[]
+      event_at: Date | null; event_location: string | null; last_reminder_at: Date | null; respond_by: Date | null; time_zone: string | null;
+      needs_consent: boolean }[]
   >`
-    select p.author_id, u.name as author_name, p.type, p.title, p.body, c.name as class_name, p.event_at, p.event_location, p.last_reminder_at
+    select p.author_id, u.name as author_name, p.type, p.title, p.body, c.name as class_name, p.event_at, p.event_location, p.last_reminder_at,
+           p.respond_by, p.time_zone, p.needs_consent
     from posts p join users u on u.id = p.author_id left join classes c on c.id = p.class_id
-    where p.id = ${postId} and p.school_id = ${user.schoolId}`;
+    where p.id = ${postId} and p.school_id = ${user.schoolId} and p.created_at <= now()`;
   if (!post) return { error: "Post not found." };
   if (user.role !== "ADMIN" && post.author_id !== user.id) return { error: "Only the author or an admin can send reminders." };
   if (post.last_reminder_at && Date.now() - post.last_reminder_at.getTime() < REMINDER_GAP_HOURS * 3600_000) {
@@ -364,20 +672,24 @@ export async function remindUnread(postId: number): Promise<FormState> {
   const { notSeen } = await postReceipts(postId);
   if (!notSeen.length) return { error: "Every parent has already seen this." };
   const ids = notSeen.map((p) => p.id);
-  const people = await sql<{ email: string }[]>`select email from users where id = any(${ids}::int[])`;
+  const people = await sql<{ id: number; email: string }[]>`select id, email from users where id = any(${ids}::int[])`;
 
   await sql`update posts set last_reminder_at = now() where id = ${postId}`;
   const baseUrl = await appUrl();
   const info: PostEmailInfo = {
     id: postId, type: post.type, title: post.title, body: post.body, authorName: post.author_name,
     className: post.class_name, eventAt: post.event_at, eventLocation: post.event_location,
+    respondBy: post.respond_by, needsConsent: post.needs_consent, timeZone: post.time_zone,
   };
   after(() =>
-    sendEmails(
-      people.map((p) =>
-        postEmail({ to: p.email, post: info, schoolName: user.schoolName, schoolId: user.schoolId, baseUrl, reminder: true }),
+    Promise.all([
+      sendEmails(
+        people.map((p) =>
+          postEmail({ to: p.email, post: info, schoolName: user.schoolName, schoolId: user.schoolId, baseUrl, reminder: true }),
+        ),
       ),
-    ),
+      sendPush(people.map((p) => ({ userId: p.id, payload: postPush(info, { reminder: true }) }))),
+    ]),
   );
   revalidatePath("/", "layout");
   return { ok: true, at: Date.now() };

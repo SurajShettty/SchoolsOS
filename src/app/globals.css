@@ -22,6 +22,16 @@ body {
 @utility input {
   @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100;
 }
+/* Messages on phones: the screen minus the top bar (57px) and bottom bar (65px plus the iPhone home-indicator gap). */
+@utility h-chat {
+  height: calc(100dvh - 122px - env(safe-area-inset-bottom));
+}
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
 @utility label {
   @apply mb-1.5 block text-xs font-medium text-slate-600;
 }
@@ -36,4 +46,15 @@ body {
 }
 @utility card {
   @apply rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)];
+}
+
+/* iPhones zoom into any form field whose text is under 16px. Keep small fields at 16px on phones. */
+@media (max-width: 639px) {
+  :is(input, textarea, select):is(.input, .text-sm, .text-xs) {
+    font-size: 16px;
+  }
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
 }

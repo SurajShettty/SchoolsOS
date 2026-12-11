@@ -6,28 +6,26 @@ import { getReceipts, remindUnread } from "@/lib/actions";
 import type { ReceiptView } from "@/lib/queries";
 import { Avatar } from "./avatar";
 
-/** "Seen by 3 of 5 parents" bar with a panel listing who has and hasn't seen the post. */
+/** "2/5 seen" in the post's footer; opens a panel listing who has and hasn't seen the post. */
 export function ReceiptButton({ postId, seen, total }: { postId: number; seen: number; total: number }) {
   const [open, setOpen] = useState(false);
-  const pct = Math.round((seen / total) * 100);
   const all = seen === total;
 
   return (
-    <div className="px-4 pb-3 sm:px-5">
+    <>
       <button
         onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-3 rounded-xl bg-slate-50 px-3.5 py-2.5 text-left transition hover:bg-slate-100"
+        aria-label={`Seen by ${seen} of ${total} ${total === 1 ? "parent" : "parents"}: see who`}
+        title="Who has seen this"
+        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition hover:bg-slate-50 ${all ? "text-emerald-700" : "text-slate-500"}`}
       >
-        {all ? <CheckCheck className="h-4 w-4 shrink-0 text-emerald-600" /> : <Eye className="h-4 w-4 shrink-0 text-slate-400" />}
-        <span className="text-xs font-medium text-slate-600">
-          Seen by {seen} of {total} {total === 1 ? "parent" : "parents"}
-        </span>
-        <span className="ml-auto h-1.5 w-20 overflow-hidden rounded-full bg-slate-200 sm:w-28">
-          <span className={`block h-full rounded-full ${all ? "bg-emerald-500" : "bg-brand-500"}`} style={{ width: `${pct}%` }} />
+        {all ? <CheckCheck className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        <span>
+          {seen}/{total} <span className="hidden sm:inline">seen</span>
         </span>
       </button>
       {open && <ReceiptPanel postId={postId} onClose={() => setOpen(false)} />}
-    </div>
+    </>
   );
 }
 
