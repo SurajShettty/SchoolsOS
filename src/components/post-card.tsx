@@ -10,6 +10,7 @@ import { PostMenu } from "./post-menu";
 import { ReceiptButton } from "./receipts";
 import { EventActions } from "./event-actions";
 import { ConsentActions } from "./consent-actions";
+import { Poll } from "./poll";
 
 export function PostCard({
   post,
@@ -71,7 +72,8 @@ export function PostCard({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <TypeBadge type={post.type} compact />
+            {/* An announcement asking for permission is a permission slip. */}
+            <TypeBadge type={post.type === "ANNOUNCEMENT" && post.consent ? "PERMISSION" : post.type} compact />
             {(canDelete || canPin) && (
               <PostMenu
                 postId={post.id}
@@ -111,10 +113,16 @@ export function PostCard({
               )}
             </h3>
           )}
-          <p className={`whitespace-pre-wrap text-[15px] leading-relaxed text-slate-700 ${post.title ? "mt-1.5" : ""}`}>
-            {post.body}
-          </p>
+          {post.body && (
+            <p className={`whitespace-pre-wrap text-[15px] leading-relaxed text-slate-700 ${post.title ? "mt-1.5" : ""}`}>
+              {post.body}
+            </p>
+          )}
         </div>
+
+        {post.poll && (
+          <Poll postId={post.id} poll={post.poll} question={post.title ?? "Poll"} askedBy={post.author.name} timeZone={post.timeZone} />
+        )}
 
         {ev && (
           <div className="mt-4 rounded-xl border border-emerald-100 bg-emerald-50/50 p-3">

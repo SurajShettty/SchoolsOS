@@ -90,7 +90,7 @@ async function AwayTodayCard({ user }: { user: CurrentUser }) {
 }
 
 /** Permission slips this parent still needs to answer. Hidden when there are none. */
-async function PendingConsentCard({ parentId }: { parentId: number }) {
+export async function PendingConsentCard({ parentId }: { parentId: number }) {
   const items = await pendingConsents(parentId);
   if (!items.length) return null;
   return (

@@ -179,9 +179,8 @@ create table if not exists event_rsvps (
   primary key (post_id, user_id)
 );
 
--- Permission slips: posts of type PERMISSION ask each child's parents for a yes or no.
-alter table posts drop constraint if exists posts_type_check;
-alter table posts add constraint posts_type_check check (type in ('UPDATE','ANNOUNCEMENT','EVENT','PERMISSION'));
+-- Permission slips: posts that ask each child's parents for a yes or no (see needs_consent below).
+-- The allowed post types are set once, further down, so re-running this file never narrows them.
 alter table posts add column if not exists respond_by timestamptz;
 alter table posts add column if not exists consent_reminder_at timestamptz;
 
@@ -250,6 +249,68 @@ create table if not exists absences (
 create index if not exists absences_student_idx on absences (student_id, start_date);
 create index if not exists absences_school_idx on absences (school_id, end_date);
 
+-- Parent–teacher meetings: a teacher (or admin) offers time slots for one class and each
+-- child's parents book one. A slot holds at most one child; a child holds at most one slot
+-- per meeting. reminder_at limits "remind parents who haven't booked" to every 12 hours.
+create table if not exists meetings (
+  id integer generated always as identity primary key,
+  school_id integer not null references schools(id) on delete cascade,
+  class_id integer not null references classes(id) on delete cascade,
+  organizer_id integer not null references users(id) on delete cascade,
+  title text not null check (length(title) between 3 and 120),
+  location text check (length(location) <= 200),
+  note text check (length(note) <= 1000),
+  slot_minutes integer not null check (slot_minutes between 5 and 120),
+  created_at timestamptz not null default now(),
+  reminder_at timestamptz
+);
+create index if not exists meetings_class_idx on meetings (class_id);
+
+create table if not exists meeting_slots (
+  id integer generated always as identity primary key,
+  meeting_id integer not null references meetings(id) on delete cascade,
+  starts_at timestamptz not null,
+  ends_at timestamptz not null,
+  student_id integer references students(id) on delete set null,
+  booked_by integer references users(id) on delete set null,
+  booked_at timestamptz,
+  -- When the day-before reminder went to the family that booked it.
+  reminded_at timestamptz,
+  unique (meeting_id, starts_at),
+  check (ends_at > starts_at)
+);
+create unique index if not exists meeting_slots_one_per_child on meeting_slots (meeting_id, student_id) where student_id is not null;
+create index if not exists meeting_slots_due_idx on meeting_slots (starts_at) where student_id is not null and reminded_at is null;
+
+-- ---------- Quick polls ----------
+-- A POLL post asks a question (its title) with 2 to 6 options. Anyone who can see it votes,
+-- except its author: one option, or several when poll_multi. Votes can change until it closes.
+alter table posts drop constraint if exists posts_type_check;
+alter table posts add constraint posts_type_check check (type in ('UPDATE','ANNOUNCEMENT','EVENT','PERMISSION','POLL'));
+alter table posts add column if not exists poll_multi boolean not null default false;
+alter table posts add column if not exists poll_closes_at timestamptz;
+
+create table if not exists poll_options (
+  id serial primary key,
+  post_id integer not null references posts(id) on delete cascade,
+  position smallint not null,
+  label text not null check (length(label) between 1 and 80),
+  unique (post_id, position)
+);
+
+create table if not exists poll_votes (
+  post_id integer not null references posts(id) on delete cascade,
+  option_id integer not null references poll_options(id) on delete cascade,
+  user_id integer not null references users(id) on delete cascade,
+  voted_at timestamptz not null default now(),
+  primary key (option_id, user_id)
+);
+create index if not exists poll_votes_post_user_idx on poll_votes (post_id, user_id);
+
+-- Permission is no longer its own post type: announcements and events ask for it instead.
+-- Old permission slips become announcements that ask; their answers are kept.
+update posts set type = 'ANNOUNCEMENT', needs_consent = true where type = 'PERMISSION';
+
 -- Supabase exposes the public schema through its Data API. The app talks to Postgres
 -- directly, so turn on row level security with no policies: that API can read nothing.
 alter table schools enable row level security;
@@ -271,3 +332,7 @@ alter table event_rsvps enable row level security;
 alter table consent_responses enable row level security;
 alter table push_subscriptions enable row level security;
 alter table absences enable row level security;
+alter table meetings enable row level security;
+alter table meeting_slots enable row level security;
+alter table poll_options enable row level security;
+alter table poll_votes enable row level security;

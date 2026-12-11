@@ -9,7 +9,7 @@ export type EmailMessage = {
   subject: string;
   html: string;
   text: string;
-  kind: "invite" | "reset" | "post" | "reminder" | "message" | "absence";
+  kind: "invite" | "reset" | "post" | "reminder" | "message" | "absence" | "meeting";
   schoolId?: number;
 };
 
@@ -144,7 +144,7 @@ export function resetEmail(p: { to: string; name: string; schoolName: string; li
 
 export type PostEmailInfo = {
   id: number;
-  type: "UPDATE" | "ANNOUNCEMENT" | "EVENT" | "PERMISSION";
+  type: "UPDATE" | "ANNOUNCEMENT" | "EVENT" | "PERMISSION" | "POLL";
   title: string | null;
   body: string;
   authorName: string;
@@ -157,9 +157,12 @@ export type PostEmailInfo = {
   needsConsent: boolean;
   /** The poster's time zone; dates in the email are shown in it. */
   timeZone: string | null;
+  /** Polls: the options, and when voting closes. */
+  pollOptions?: string[];
+  pollClosesAt?: Date | null;
 };
 
-const TYPE_WORD = { UPDATE: "Update", ANNOUNCEMENT: "Announcement", EVENT: "Event", PERMISSION: "Permission needed" } as const;
+const TYPE_WORD = { UPDATE: "Update", ANNOUNCEMENT: "Announcement", EVENT: "Event", PERMISSION: "Permission needed", POLL: "Poll" } as const;
 
 /** "Aarav", "Aarav and Diya", "Aarav, Diya and Kabir" */
 const joinNames = (names: string[]) =>
@@ -192,6 +195,17 @@ export function postEmail(p: {
       : replyBy ? `Parents are asked to reply by ${replyBy}.` : "Parents are asked to reply yes or no."
     : null;
   const link = `${p.baseUrl}/posts/${post.id}`;
+  const closes = post.pollClosesAt
+    ? post.pollClosesAt.toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone })
+    : null;
+  const pollText = post.pollOptions?.length
+    ? `\n${post.pollOptions.map((o) => `  ○ ${o}`).join("\n")}\n${closes ? `Voting closes ${closes}.\n` : ""}`
+    : "";
+  const pollHtml = post.pollOptions?.length
+    ? `<div style="background:#f0f9ff;border-radius:10px;padding:12px 14px;margin:16px 0">${post.pollOptions
+        .map((o) => `<p style="margin:6px 0;padding:8px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:8px">${esc(o)}</p>`)
+        .join("")}${closes ? `<p style="margin:8px 0 0;color:#64748b;font-size:13px">Voting closes ${esc(closes)}.</p>` : ""}</div>`
+    : "";
   const prefix = p.reminder
     ? post.needsConsent ? "Reminder, permission needed: " : "Reminder: "
     : post.needsConsent ? "Permission needed: " : post.type === "UPDATE" ? "" : `${TYPE_WORD[post.type]}: `;
@@ -223,16 +237,58 @@ export function postEmail(p: {
     kind: p.reminder ? "reminder" : "post",
     schoolId: p.schoolId,
     subject: `${prefix}${headline}`,
-    text: `${post.authorName} posted to ${where}:\n\n${post.title ? post.title + "\n\n" : ""}${excerpt}\n${eventText}${askText}\n${ask && p.children?.length ? "Reply" : "Read it"} on SchoolsOS: ${link}\n\nChange which emails you get: ${p.baseUrl}/settings`,
+    text: `${post.authorName} posted to ${where}:\n\n${post.title ? post.title + "\n\n" : ""}${excerpt}\n${eventText}${pollText}${askText}\n${ask && p.children?.length ? "Reply" : pollText ? "Vote" : "Read it"} on SchoolsOS: ${link}\n\nChange which emails you get: ${p.baseUrl}/settings`,
     html: layout({
       schoolName: p.schoolName,
       heading: headline,
-      bodyHtml: `<p style="color:#64748b;font-size:13px;margin:0 0 12px">${esc(post.authorName)} · ${esc(where)}</p><p style="white-space:pre-wrap">${esc(excerpt)}</p>${eventHtml}${askHtml}`,
+      bodyHtml: `<p style="color:#64748b;font-size:13px;margin:0 0 12px">${esc(post.authorName)} · ${esc(where)}</p>${excerpt ? `<p style="white-space:pre-wrap">${esc(excerpt)}</p>` : ""}${eventHtml}${pollHtml}${askHtml}`,
       button: {
-        label: ask && p.children?.length ? "Reply now" : p.reminder ? "Read it now" : "Open in SchoolsOS",
+        label: ask && p.children?.length ? "Reply now" : pollHtml ? "Vote now" : p.reminder ? "Read it now" : "Open in SchoolsOS",
         url: link,
       },
       footer: `You get this because you're part of ${esc(p.schoolName)} on SchoolsOS. <a href="${esc(p.baseUrl)}/settings" style="color:#64748b">Change which emails you get</a>.`,
+    }),
+  };
+}
+
+/** A short notice: a heading, a few plain paragraphs, an optional highlighted box and a button. */
+export function noticeEmail(p: {
+  to: string;
+  kind: EmailMessage["kind"];
+  schoolId: number;
+  schoolName: string;
+  subject: string;
+  heading: string;
+  paragraphs: string[];
+  /** Shown in a tinted box, e.g. a booked time and place. */
+  highlight?: string[];
+  button: { label: string; url: string };
+  /** An extra link under the highlight, e.g. Add to Google Calendar. */
+  extraLink?: { label: string; url: string };
+  footer: string;
+}): EmailMessage {
+  const box = p.highlight?.length
+    ? `<p style="background:#eef2ff;border-radius:10px;padding:12px 14px;margin:16px 0">${p.highlight.map(esc).join("<br>")}${
+        p.extraLink ? `<br><a href="${esc(p.extraLink.url)}" style="color:#4338ca;font-weight:600">${esc(p.extraLink.label)}</a>` : ""
+      }</p>`
+    : "";
+  return {
+    to: p.to,
+    kind: p.kind,
+    schoolId: p.schoolId,
+    subject: p.subject,
+    text: [
+      ...p.paragraphs,
+      ...(p.highlight?.length ? [p.highlight.join("\n")] : []),
+      ...(p.extraLink ? [`${p.extraLink.label}: ${p.extraLink.url}`] : []),
+      `${p.button.label}: ${p.button.url}`,
+    ].join("\n\n"),
+    html: layout({
+      schoolName: p.schoolName,
+      heading: p.heading,
+      bodyHtml: p.paragraphs.map((t) => `<p>${esc(t)}</p>`).join("") + box,
+      button: p.button,
+      footer: p.footer,
     }),
   };
 }

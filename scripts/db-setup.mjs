@@ -30,7 +30,7 @@ const storage = (p, init = {}) =>
   });
 
 const TABLES = [
-  "absences", "push_subscriptions", "consent_responses", "event_rsvps", "messages", "conversations", "email_log", "post_reads", "password_tokens", "comments", "post_reactions", "post_likes", "posts", "parent_students", "students",
+  "poll_votes", "poll_options", "meeting_slots", "meetings", "absences", "push_subscriptions", "consent_responses", "event_rsvps", "messages", "conversations", "email_log", "post_reads", "password_tokens", "comments", "post_reactions", "post_likes", "posts", "parent_students", "students",
   "teacher_classes", "classes", "sessions", "users", "schools",
 ];
 
@@ -159,12 +159,12 @@ async function seed(tx) {
 
   // Permission slips: Rahul still needs to answer both; Anita has said yes for Kabir.
   await post({
-    author_id: tMeera, class_id: c5a, type: "PERMISSION", needs_consent: true, title: "Museum field trip on Friday", created_at: hoursFromNow(-4),
+    author_id: tMeera, class_id: c5a, type: "ANNOUNCEMENT", needs_consent: true, title: "Museum field trip on Friday", created_at: hoursFromNow(-4),
     respond_by: schoolTime(3, 23, 59),
     body: "Grade 5A is visiting the National Science Museum on Friday. We'll leave by bus at 9 am and be back by 2 pm. Please pack a packed lunch and a water bottle.\n\nMay your child come on the trip?",
   });
   const slip = await post({
-    author_id: admin, type: "PERMISSION", needs_consent: true, title: "Photos in the school yearbook", created_at: hoursFromNow(-26),
+    author_id: admin, type: "ANNOUNCEMENT", needs_consent: true, title: "Photos in the school yearbook", created_at: hoursFromNow(-26),
     respond_by: schoolTime(10, 23, 59),
     body: "We'd like to include class and activity photos in this year's yearbook and on the school noticeboards. Photos are never shared outside the school.\n\nMay we include your child in school photos?",
   });
@@ -176,6 +176,17 @@ async function seed(tx) {
     school_id: schoolId, student_id: sKabir, reported_by: pAnita, kind: "absent", start_date: schoolToday, end_date: schoolToday,
     reason: "sick", note: "Fever since last night. He should be back tomorrow.", created_at: hoursFromNow(-1.5),
   }])}`;
+
+  // A quick poll: Anita and Meera have voted; Rahul hasn't yet.
+  const poll = await post({
+    author_id: admin, type: "POLL", title: "Which day suits you for the school picnic?", created_at: hoursFromNow(-5),
+    poll_closes_at: schoolTime(5, 18), body: "Families are welcome! We'll go with the most popular day.",
+  });
+  const opts = await tx`insert into poll_options ${tx(["Saturday morning", "Saturday afternoon", "Sunday morning"].map((label, position) => ({ post_id: poll, position, label })))} returning id`;
+  await tx`insert into poll_votes ${tx([
+    { post_id: poll, option_id: opts[0].id, user_id: pAnita },
+    { post_id: poll, option_id: opts[2].id, user_id: tMeera },
+  ])}`;
 
   await tx`insert into post_reactions ${tx([
     { post_id: p1, user_id: pRahul, reaction: "like" },

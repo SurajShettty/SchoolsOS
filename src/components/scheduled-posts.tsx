@@ -43,7 +43,7 @@ function ScheduledRow({ post, showAuthor }: { post: ScheduledPost & { when: stri
         <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 font-medium text-brand-700">
           <CalendarClock className="h-3 w-3" /> {post.when}
         </span>
-        <TypeBadge type={post.type} />
+        <TypeBadge type={post.type === "ANNOUNCEMENT" && post.needsConsent ? "PERMISSION" : post.type} />
         <span className="inline-flex items-center gap-1 text-slate-500">
           {post.className ? <Users className="h-3 w-3" /> : <Globe2 className="h-3 w-3" />}
           {post.className ?? "Whole school"}

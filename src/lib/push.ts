@@ -92,7 +92,7 @@ export async function sendPushTo(sub: Sub, payload: PushPayload): Promise<boolea
   return (await deliver([{ sub, payload }])) === 1;
 }
 
-const TYPE_WORD = { UPDATE: "Update", ANNOUNCEMENT: "Announcement", EVENT: "Event", PERMISSION: "Permission needed" } as const;
+const TYPE_WORD = { UPDATE: "Update", ANNOUNCEMENT: "Announcement", EVENT: "Event", PERMISSION: "Permission needed", POLL: "Poll" } as const;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n).trimEnd() + "…" : s);
 const joinNames = (names: string[]) =>
   names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -105,7 +105,9 @@ export function postPush(post: PostEmailInfo, opts: { reminder?: boolean; childr
     : post.needsConsent ? "Permission needed: " : post.type === "UPDATE" ? "" : `${TYPE_WORD[post.type]}: `;
   const body = post.needsConsent && opts.children?.length
     ? `Please answer yes or no for ${joinNames(opts.children)}.`
-    : clip(post.body.replace(/\s+/g, " "), 140);
+    : post.pollOptions?.length
+      ? clip(`Tap to vote: ${post.pollOptions.join(" · ")}`, 140)
+      : clip(post.body.replace(/\s+/g, " "), 140);
   return {
     title: clip(prefix + headline, 90),
     body: post.className ? `${post.className} · ${body}` : body,

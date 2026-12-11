@@ -9,6 +9,10 @@ export type CalendarEvent = {
   description: string;
   location: string | null;
   start: string; // ISO timestamp
+  /** ISO timestamp; without it the entry lasts DEFAULT_EVENT_MINUTES. */
+  end?: string;
+  /** Calendar UID prefix, so different kinds of entry never collide. Default "event". */
+  kind?: string;
   url: string; // link back to the post
   schoolName: string;
 };
@@ -18,7 +22,7 @@ const utcStamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d
 
 function range(e: CalendarEvent) {
   const start = new Date(e.start);
-  const end = new Date(start.getTime() + DEFAULT_EVENT_MINUTES * 60_000);
+  const end = e.end ? new Date(e.end) : new Date(start.getTime() + DEFAULT_EVENT_MINUTES * 60_000);
   return { start, end };
 }
 
@@ -71,7 +75,7 @@ export function buildIcs(e: CalendarEvent, host: string): string {
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     "BEGIN:VEVENT",
-    `UID:event-${e.id}@${host}`,
+    `UID:${e.kind ?? "event"}-${e.id}@${host}`,
     `DTSTAMP:${utcStamp(new Date())}`,
     `DTSTART:${utcStamp(start)}`,
     `DTEND:${utcStamp(end)}`,

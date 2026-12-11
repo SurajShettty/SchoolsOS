@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { POLL_MAX_OPTIONS, POLL_OPTION_MAX } from "./poll-meta";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { cookies } from "next/headers";
@@ -16,6 +17,7 @@ import {
 import { appUrl, postEmail, resetEmail, sendEmails, type PostEmailInfo } from "./email";
 import { postPush, sendPush } from "./push";
 import { validTimeZone } from "./format";
+import { parseLocalDateTime } from "./time";
 import { REACTION_KEYS, type Reaction } from "./reactions";
 import { publishDuePosts, sendPostEmails, slipChildrenByParent } from "./publish";
 import { consumeToken, createPasswordToken } from "./tokens";
@@ -222,38 +224,8 @@ type PostContent = {
   timeZone: string | null;
 };
 
-const POST_TYPES: PostType[] = ["UPDATE", "ANNOUNCEMENT", "EVENT", "PERMISSION"];
-
-/** Offset of `timeZone` from UTC at instant `ms`, in milliseconds. */
-function zoneOffset(ms: number, timeZone: string): number {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone, hourCycle: "h23",
-      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
-    }).formatToParts(ms).map((p) => [p.type, Number(p.value)]),
-  );
-  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ms / 1000) * 1000;
-}
-
-/**
- * Reads a datetime-local value ("2026-12-14T10:30") as wall-clock time in the
- * poster's IANA time zone, daylight saving included. Falls back to the
- * server's zone when the browser didn't send a valid one.
- */
-function parseLocalDateTime(value: string, timeZone: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  if (!m) return null;
-  const [, y, mo, d, h, mi] = m.map(Number);
-  const wall = Date.UTC(y, mo - 1, d, h, mi);
-  try {
-    let t = wall - zoneOffset(wall, timeZone);
-    t = wall - zoneOffset(t, timeZone); // second pass settles DST edges
-    return new Date(t);
-  } catch {
-    const local = new Date(y, mo - 1, d, h, mi);
-    return isNaN(local.getTime()) ? null : local;
-  }
-}
+// PERMISSION is no longer offered: announcements and events can ask for permission instead.
+const POST_TYPES: PostType[] = ["UPDATE", "ANNOUNCEMENT", "EVENT", "POLL"];
 
 /**
  * Validate the text, event and permission fields shared by new and edited posts.
@@ -262,7 +234,9 @@ function parseLocalDateTime(value: string, timeZone: string): Date | null {
 function readPostContent(fd: FormData, type: PostType, isNew: boolean, needsConsent: boolean): PostContent | { error: string } {
   const title = str(fd, "title") || null;
   const body = str(fd, "body");
-  if (!body) return { error: "Write something before posting." };
+  // A poll's question is its title; the details are optional.
+  if (type === "POLL" && !title) return { error: "Ask your question in the title." };
+  if (!body && type !== "POLL") return { error: "Write something before posting." };
   if (body.length > 5000) return { error: "Posts can be up to 5,000 characters." };
   if (title && title.length > 120) return { error: "Titles can be up to 120 characters." };
 
@@ -277,7 +251,7 @@ function readPostContent(fd: FormData, type: PostType, isNew: boolean, needsCons
 
   let respondBy: Date | null = null;
   if (needsConsent) {
-    if (type === "PERMISSION" && !title) return { error: "Say what you're asking permission for in the title." };
+    if (type !== "EVENT" && !title) return { error: "Say what you're asking permission for in the title." };
     const day = str(fd, "respondBy");
     if (day) {
       // A reply-by date means the end of that day where the teacher is.
@@ -315,6 +289,26 @@ function readPublishAt(fd: FormData, content: PostContent): Date | null | { erro
   return at;
 }
 
+/** A new poll's options (2 to 6, no repeats), whether several can be picked, and when it closes. */
+function readPoll(fd: FormData, publishAt: Date | null): { options: string[]; multi: boolean; closesAt: Date | null } | { error: string } {
+  const options = fd.getAll("option").map((o) => String(o).trim()).filter(Boolean);
+  if (options.length < 2) return { error: "Give at least two options to choose from." };
+  if (options.length > POLL_MAX_OPTIONS) return { error: `Polls can have up to ${POLL_MAX_OPTIONS} options.` };
+  if (options.some((o) => o.length > POLL_OPTION_MAX)) return { error: `Keep each option under ${POLL_OPTION_MAX} characters.` };
+  if (new Set(options.map((o) => o.toLowerCase())).size !== options.length) return { error: "Two of the options are the same." };
+  let closesAt: Date | null = null;
+  const value = str(fd, "pollClosesAt");
+  if (value) {
+    closesAt = parseLocalDateTime(value, str(fd, "tz"));
+    if (!closesAt) return { error: "Choose a valid closing time." };
+    if (closesAt.getTime() < (publishAt?.getTime() ?? Date.now()) + 5 * 60_000) {
+      return { error: publishAt ? "Close the poll after it's published." : "Pick a closing time in the future." };
+    }
+    if (closesAt.getTime() > Date.now() + 180 * 864e5) return { error: "Polls can stay open for up to 6 months." };
+  }
+  return { options, multi: fd.get("pollMulti") === "on", closesAt };
+}
+
 /** Upload the form's "image" file, if any. Returns its stored path, null for no file, or an error. */
 async function storeImage(fd: FormData): Promise<string | null | { error: string }> {
   const file = fd.get("image");
@@ -338,7 +332,7 @@ export async function createPost(_: FormState, fd: FormData): Promise<FormState>
   const type = str(fd, "type") as PostType;
   if (!POST_TYPES.includes(type)) return { error: "Pick a post type." };
 
-  const needsConsent = type === "PERMISSION" || (type === "EVENT" && fd.get("askConsent") === "on");
+  const needsConsent = (type === "EVENT" || type === "ANNOUNCEMENT") && fd.get("askConsent") === "on";
   const content = readPostContent(fd, type, true, needsConsent);
   if ("error" in content) return content;
   const { title, body, eventAt, eventLocation, respondBy, timeZone } = content;
@@ -355,18 +349,28 @@ export async function createPost(_: FormState, fd: FormData): Promise<FormState>
   const publishAt = readPublishAt(fd, content);
   if (publishAt && "error" in publishAt) return publishAt;
 
+  const poll = type === "POLL" ? readPoll(fd, publishAt) : null;
+  if (poll && "error" in poll) return poll;
+
   const image = await storeImage(fd);
   if (image && typeof image === "object") return image;
 
   const pinned = user.role === "ADMIN" && fd.get("pinned") === "on";
 
   // created_at is when the post goes live; a scheduled post's emails wait for publishDuePosts.
-  const [created] = await sql<{ id: number }[]>`
-    insert into posts (school_id, author_id, class_id, type, title, body, image, event_at, event_location, pinned, respond_by,
-                       needs_consent, time_zone, created_at, notified_at)
-    values (${user.schoolId}, ${user.id}, ${classId}, ${type}, ${title}, ${body}, ${image}, ${eventAt}, ${eventLocation}, ${pinned},
-            ${respondBy}, ${needsConsent}, ${timeZone}, coalesce(${publishAt}, now()), ${publishAt ? null : sql`now()`})
-    returning id`;
+  const created = await sql.begin(async (tx) => {
+    const [row] = await tx<{ id: number }[]>`
+      insert into posts (school_id, author_id, class_id, type, title, body, image, event_at, event_location, pinned, respond_by,
+                         needs_consent, time_zone, poll_multi, poll_closes_at, created_at, notified_at)
+      values (${user.schoolId}, ${user.id}, ${classId}, ${type}, ${title}, ${body}, ${image}, ${eventAt}, ${eventLocation}, ${pinned},
+              ${respondBy}, ${needsConsent}, ${timeZone}, ${poll?.multi ?? false}, ${poll?.closesAt ?? null},
+              coalesce(${publishAt}, now()), ${publishAt ? null : tx`now()`})
+      returning id`;
+    if (poll) {
+      await tx`insert into poll_options ${tx(poll.options.map((label, position) => ({ post_id: row.id, position, label })))}`;
+    }
+    return row;
+  });
 
   if (!publishAt) {
     const baseUrl = await appUrl();

@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useRef, useState } from "react";
-import { CalendarClock, ClipboardCheck, Clock, ImagePlus, Loader2, MapPin, Pin, X } from "lucide-react";
+import { CalendarClock, ClipboardCheck, Clock, ImagePlus, Loader2, MapPin, Pin, Plus, X } from "lucide-react";
+import { POLL_MAX_OPTIONS, POLL_OPTION_MAX } from "@/lib/poll-meta";
 import { createPost, type FormState } from "@/lib/actions";
 import type { ClassRow, PostType } from "@/lib/queries";
 import { TYPE_META } from "./badges";
@@ -9,9 +10,13 @@ import { Avatar } from "./avatar";
 import { keepValues } from "@/lib/keep-values";
 import { TimeZoneInput } from "./time-zone-input";
 
-const TYPES: PostType[] = ["UPDATE", "ANNOUNCEMENT", "EVENT", "PERMISSION"];
+const TYPES: PostType[] = ["UPDATE", "ANNOUNCEMENT", "EVENT", "POLL"];
+/** Post types that can ask each child's parents for a yes or no. */
+const CAN_ASK: PostType[] = ["ANNOUNCEMENT", "EVENT"];
 
 /** "YYYY-MM-DDTHH:mm" for a local date, as <input type="datetime-local"> wants. */
+const freshOptions = () => [{ key: 1, value: "" }, { key: 2, value: "" }];
+
 function localInput(d: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -46,7 +51,9 @@ export function Composer({
   const [scheduling, setScheduling] = useState(false);
   const [askConsent, setAskConsent] = useState(false);
   const [publishAt, setPublishAt] = useState("");
+  const [options, setOptions] = useState<{ key: number; value: string }[]>(freshOptions);
   const formRef = useRef<HTMLFormElement>(null);
+  const asking = CAN_ASK.includes(type) && askConsent;
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [state, action, pending] = useActionState<FormState, FormData>(async (prev, fd) => {
@@ -58,6 +65,7 @@ export function Composer({
       setScheduling(false);
       setAskConsent(false);
       setPublishAt("");
+      setOptions(freshOptions());
       setOpen(false);
     }
     return result;
@@ -131,29 +139,87 @@ export function Composer({
         {type !== "UPDATE" && (
           <input
             name="title"
+            aria-label={type === "POLL" ? "Question" : "Title"}
             className="w-full border-0 bg-transparent p-0 text-lg font-semibold text-slate-900 placeholder:text-slate-300 focus:ring-0 focus:outline-none"
-            placeholder={type === "EVENT" ? "Event name" : type === "PERMISSION" ? "What needs permission?" : "Headline"}
-            required={type === "EVENT" || type === "PERMISSION"}
+            placeholder={
+              type === "EVENT" ? "Event name" : asking ? "What needs permission? e.g. Photos in the yearbook" : type === "POLL" ? "Ask a question, e.g. Which day suits you for the picnic?" : "Headline"
+            }
+            required={type === "EVENT" || type === "POLL" || asking}
             maxLength={120}
           />
         )}
         <textarea
           name="body"
-          rows={4}
+          rows={type === "POLL" ? 2 : 4}
           autoFocus
-          required
+          required={type !== "POLL"}
           maxLength={5000}
           className="w-full resize-none border-0 bg-transparent p-0 text-base leading-relaxed text-slate-800 placeholder:text-slate-400 focus:ring-0 sm:text-[15px] focus:outline-none"
           placeholder={
-            type === "EVENT"
+            type === "POLL"
+              ? "Add details (optional)"
+              : type === "EVENT"
               ? "What should families know about this event?"
-              : type === "PERMISSION"
+              : asking
                 ? "Give the details parents need to decide, e.g. where, when, cost, what to bring."
               : type === "ANNOUNCEMENT"
                 ? "Write your announcement…"
                 : "What's happening at school today?"
           }
         />
+
+        {type === "POLL" && (
+          <div className="space-y-2 rounded-xl bg-sky-50/60 p-3">
+            <p className="label mb-0">Options</p>
+            {options.map((o, i) => (
+              <div key={o.key} className="flex items-center gap-2">
+                <input
+                  name="option"
+                  value={o.value}
+                  onChange={(e) => setOptions((os) => os.map((x) => (x.key === o.key ? { ...x, value: e.target.value } : x)))}
+                  required={i < 2}
+                  maxLength={POLL_OPTION_MAX}
+                  aria-label={`Option ${i + 1}`}
+                  placeholder={i === 0 ? "e.g. Saturday morning" : i === 1 ? "e.g. Sunday morning" : `Option ${i + 1}`}
+                  className="input bg-white"
+                />
+                {options.length > 2 && (
+                  <button
+                    type="button"
+                    onClick={() => setOptions((os) => os.filter((x) => x.key !== o.key))}
+                    aria-label={`Remove option ${i + 1}`}
+                    className="rounded-lg p-2 text-slate-400 hover:bg-white hover:text-rose-600"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
+              {options.length < POLL_MAX_OPTIONS && (
+                <button
+                  type="button"
+                  onClick={() => setOptions((os) => [...os, { key: Math.max(...os.map((x) => x.key)) + 1, value: "" }])}
+                  className="inline-flex items-center gap-1 text-sm font-medium text-sky-700 hover:text-sky-800"
+                >
+                  <Plus className="h-4 w-4" /> Add an option
+                </button>
+              )}
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" name="pollMulti" className="h-4 w-4 accent-brand-600" /> Let people pick more than one
+              </label>
+            </div>
+            <div className="flex flex-wrap items-end gap-3 border-t border-sky-100 pt-3">
+              <div>
+                <label className="label" htmlFor="pollClosesAt">Closes <span className="font-normal text-slate-400">(optional)</span></label>
+                <input id="pollClosesAt" name="pollClosesAt" type="datetime-local" className="input bg-white" />
+              </div>
+              <p className="flex-1 pb-2 text-xs text-slate-500">
+                Everyone who can see it votes; results show once they have. Only you and admins see who voted for what.
+              </p>
+            </div>
+          </div>
+        )}
 
         {type === "EVENT" && (
           <div className="grid gap-3 rounded-xl bg-emerald-50/60 p-3 sm:grid-cols-2">
@@ -168,7 +234,12 @@ export function Composer({
                 <input id="eventLocation" name="eventLocation" className="input pl-9" placeholder="e.g. School auditorium" maxLength={120} />
               </div>
             </div>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-white/70 p-2.5 ring-1 ring-emerald-100 sm:col-span-2">
+          </div>
+        )}
+
+        {CAN_ASK.includes(type) && (
+          <div className={`rounded-xl p-3 ${asking ? "bg-violet-50/60" : "bg-slate-50"}`}>
+            <label className="flex cursor-pointer items-start gap-2.5">
               <input
                 type="checkbox"
                 name="askConsent"
@@ -180,15 +251,15 @@ export function Composer({
                 <span className="flex items-center gap-1.5 text-sm font-medium text-slate-800">
                   <ClipboardCheck className="h-4 w-4 text-violet-600" /> Ask parents for permission
                 </span>
-                <span className="block text-xs text-slate-500">For trips and outings: each child&apos;s parents answer yes or no.</span>
+                <span className="block text-xs text-slate-500">
+                  {type === "EVENT"
+                    ? "For trips and outings: each child's parents answer yes or no."
+                    : "A permission slip, e.g. photos in the yearbook: each child's parents answer yes or no."}
+                </span>
               </span>
             </label>
-          </div>
-        )}
-
-        {(type === "PERMISSION" || (type === "EVENT" && askConsent)) && (
-          <div className="rounded-xl bg-violet-50/60 p-3">
-            <div className="flex flex-wrap items-end gap-3">
+            {asking && (
+            <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-violet-100 pt-3">
               <div>
                 <label className="label" htmlFor="respondBy">Reply by <span className="font-normal text-slate-400">(optional)</span></label>
                 <div className="relative">
@@ -202,6 +273,7 @@ export function Composer({
                   : "Parents answer yes or no for each of their children. Answers lock after the reply-by date."}
               </p>
             </div>
+            )}
           </div>
         )}
 

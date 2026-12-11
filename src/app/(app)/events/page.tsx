@@ -1,20 +1,46 @@
-import { CalendarDays, Clock, MapPin, Users, Globe2 } from "lucide-react";
+import { CalendarDays, Clock, MapPin, Users, Globe2, Plus } from "lucide-react";
 import Link from "next/link";
 import { requireUser, type CurrentUser } from "@/lib/auth";
 import { appUrl } from "@/lib/email";
 import { EventActions } from "@/components/event-actions";
 import { eventTimeline, type PostView } from "@/lib/queries";
 import { eventParts } from "@/lib/format";
+import { currentMeetings } from "@/lib/meetings";
+import { MeetingCard } from "@/components/meeting-card";
 
 export default async function EventsPage() {
   const user = await requireUser();
-  const { upcoming, past } = await eventTimeline(user);
+  const [{ upcoming, past }, meetings] = await Promise.all([eventTimeline(user), currentMeetings(user)]);
+  const staff = user.role !== "PARENT";
+  const now = new Date().getTime();
   const baseUrl = await appUrl();
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 lg:py-10">
       <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Events</h1>
       <p className="mt-1 text-sm text-slate-500">Everything coming up at school, in date order.</p>
+
+      {(staff || meetings.length > 0) && (
+        <section aria-labelledby="ptm-heading" className="mt-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="ptm-heading" className="text-sm font-semibold text-slate-700">Parent–teacher meetings</h2>
+            {staff && (
+              <Link href="/meetings/new" className="btn bg-white px-3 py-1.5 text-sm text-brand-700 ring-1 ring-slate-200 hover:bg-brand-50">
+                <Plus className="h-4 w-4" /> Set up meetings
+              </Link>
+            )}
+          </div>
+          {meetings.length > 0 ? (
+            <ul className="mt-3 space-y-3">
+              {meetings.map((m) => (
+                <li key={m.id}><MeetingCard meeting={m} now={now} timeZone={user.schoolTimeZone} viewer={staff ? "staff" : "parent"} /></li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-sm text-slate-500">Offer bookable times and parents pick one for each child.</p>
+          )}
+        </section>
+      )}
 
       {upcoming.length === 0 ? (
         <div className="card mt-6 flex flex-col items-center px-6 py-16 text-center">

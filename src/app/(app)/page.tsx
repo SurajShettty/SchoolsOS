@@ -9,11 +9,14 @@ import { PushPrompt } from "@/components/push";
 import { pushPublicKey } from "@/lib/push";
 import { ScrollRow } from "@/components/scroll-row";
 import { publishDuePosts } from "@/lib/publish";
+import { sendMeetingReminders } from "@/lib/meeting-notify";
+import { parentMeetingCards } from "@/lib/meetings";
+import { MeetingCard } from "@/components/meeting-card";
 import { eventParts } from "@/lib/format";
 import { ScheduledPosts } from "@/components/scheduled-posts";
 import { Composer } from "@/components/composer";
 import { PostCard } from "@/components/post-card";
-import { RightRail } from "@/components/right-rail";
+import { PendingConsentCard, RightRail } from "@/components/right-rail";
 import { ReadTracker } from "@/components/read-tracker";
 import { appUrl } from "@/lib/email";
 
@@ -21,7 +24,7 @@ const TABS: { label: string; type?: PostType }[] = [
   { label: "All" },
   { label: "Announcements", type: "ANNOUNCEMENT" },
   { label: "Events", type: "EVENT" },
-  { label: "Permission", type: "PERMISSION" },
+  { label: "Polls", type: "POLL" },
   { label: "Updates", type: "UPDATE" },
 ];
 
@@ -32,13 +35,15 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
   const classes = await classesForUser(user);
   const classId = classes.find((c) => String(c.id) === sp.class)?.id;
 
-  const [posts, postable, scheduled, progress] = await Promise.all([
+  const [posts, postable, scheduled, progress, meetings] = await Promise.all([
     getFeed(user, { type, classId }),
     postableClasses(user),
     scheduledPosts(user),
     user.role === "ADMIN" ? setupProgress(user.schoolId) : null,
+    parentMeetingCards(user),
   ]);
   const canPost = user.role !== "PARENT";
+  const now = new Date().getTime();
   // Read receipts: admins see them on every post, teachers on their own.
   const receipts = await receiptCounts(
     posts.filter((p) => user.role === "ADMIN" || p.author.id === user.id).map((p) => p.id),
@@ -56,6 +61,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
   const baseUrl = await appUrl();
   // Backstop for hosts without the minute timer: send any due scheduled-post emails.
   after(() => publishDuePosts(baseUrl).catch((e) => console.error(e)));
+  after(() => sendMeetingReminders(baseUrl).catch((e) => console.error(e)));
 
   return (
     <div className="mx-auto grid max-w-6xl gap-8 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:py-10">
@@ -79,6 +85,17 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
 
         <InstallBanner />
         <PushPrompt publicKey={pushPublicKey()} userId={user.id} />
+
+        {/* Phones and tablets have no side column: show slips awaiting an answer up top. */}
+        {user.role === "PARENT" && (
+          <div className="lg:hidden">
+            <PendingConsentCard parentId={user.id} />
+          </div>
+        )}
+
+        {meetings.map((m) => (
+          <MeetingCard key={m.id} meeting={m} now={now} timeZone={user.schoolTimeZone} viewer="parent" />
+        ))}
 
         {progress && <GetStarted progress={progress} schoolName={user.schoolName} welcome={sp.welcome === "1"} />}
 

@@ -3,7 +3,23 @@ import { sql } from "./db";
 import type { CurrentUser, Role } from "./auth";
 import type { Reaction, ReactionSummary } from "./reactions";
 
-export type PostType = "UPDATE" | "ANNOUNCEMENT" | "EVENT" | "PERMISSION";
+export type PostType = "UPDATE" | "ANNOUNCEMENT" | "EVENT" | "PERMISSION" | "POLL";
+
+export type PollView = {
+  multi: boolean;
+  closesAt: string | null;
+  closed: boolean;
+  /** Vote counts are null until the viewer may see results: once they've voted, the poll has closed, or they run it. */
+  options: { id: number; label: string; votes: number | null }[];
+  /** Option ids the viewer picked. */
+  mine: number[];
+  /** People who have voted; null while results are hidden. */
+  voters: number | null;
+  /** Everyone who can see it, except its author, while it's open. */
+  canVote: boolean;
+  /** Its author and admins: see results and who voted, and can close or reopen it. */
+  canManage: boolean;
+};
 export type ConsentAnswer = "yes" | "no";
 export type RsvpStatus = "going" | "not_going";
 export type RsvpSummary = { going: number; notGoing: number; mine: RsvpStatus | null; closed: boolean };
@@ -58,6 +74,8 @@ export type PostView = {
   rsvp: RsvpSummary | null;
   /** Posts that ask parents for permission: slips, and events that ask. */
   consent: ConsentView | null;
+  /** Polls only. */
+  poll: PollView | null;
   /** IANA zone the post was written in; dates are shown in it. */
   timeZone: string | null;
 };
@@ -132,6 +150,8 @@ type PostRow = {
   rsvp_going: number;
   rsvp_not_going: number;
   my_rsvp: RsvpStatus | null;
+  poll_multi: boolean;
+  poll_closes_at: Date | null;
 };
 
 export async function getFeed(
@@ -141,7 +161,7 @@ export async function getFeed(
   const classIds = await visibleClassIds(user);
   const rows = await sql<PostRow[]>`
     select p.id, p.type, p.title, p.body, p.image, p.event_at, p.event_location, p.pinned, p.created_at, p.edited_at,
-           p.respond_by, p.needs_consent, p.time_zone,
+           p.respond_by, p.needs_consent, p.time_zone, p.poll_multi, p.poll_closes_at,
            p.author_id, u.name as author_name, u.role as author_role, u.title as author_title,
            p.class_id, c.name as class_name,
            (select json_object_agg(x.reaction, x.n) from (
@@ -155,15 +175,16 @@ export async function getFeed(
     join users u on u.id = p.author_id
     left join classes c on c.id = p.class_id
     where ${visibility(user, classIds)}
-      ${filter.type === "PERMISSION" ? sql`and p.needs_consent` : filter.type ? sql`and p.type = ${filter.type}` : sql``}
+      ${filter.type ? sql`and p.type = ${filter.type}` : sql``}
       ${filter.classId ? sql`and p.class_id = ${filter.classId}` : sql``}
       ${filter.postId ? sql`and p.id = ${filter.postId}` : sql``}
     order by p.pinned desc, p.created_at desc
     limit 50`;
 
-  const [comments, consent] = await Promise.all([
+  const [comments, consent, polls] = await Promise.all([
     commentsFor(rows.map((r) => r.id)),
     consentFor(user, classIds, rows.filter((r) => r.needs_consent)),
+    pollsFor(user, rows.filter((r) => r.type === "POLL")),
   ]);
 
   return rows.map((r) => ({
@@ -191,8 +212,73 @@ export async function getFeed(
         ? { going: r.rsvp_going, notGoing: r.rsvp_not_going, mine: r.my_rsvp, closed: !!r.event_at && r.event_at.getTime() < Date.now() }
         : null,
     consent: consent.get(r.id) ?? null,
+    poll: polls.get(r.id) ?? null,
     timeZone: r.time_zone,
   }));
+}
+
+// ---------- Quick polls ----------
+
+/** Polls as this user sees them. Pass posts the user can see. */
+export async function pollsFor(
+  user: CurrentUser,
+  posts: { id: number; author_id: number; poll_multi: boolean; poll_closes_at: Date | null }[],
+): Promise<Map<number, PollView>> {
+  const map = new Map<number, PollView>();
+  if (!posts.length) return map;
+  const ids = posts.map((p) => p.id);
+  const [options, mine, voters] = await Promise.all([
+    sql<{ id: number; post_id: number; label: string; votes: number }[]>`
+      select o.id, o.post_id, o.label, (select count(*)::int from poll_votes v where v.option_id = o.id) as votes
+      from poll_options o where o.post_id = any(${ids}::int[]) order by o.post_id, o.position`,
+    sql<{ post_id: number; option_id: number }[]>`
+      select post_id, option_id from poll_votes where post_id = any(${ids}::int[]) and user_id = ${user.id}`,
+    sql<{ post_id: number; n: number }[]>`
+      select post_id, count(distinct user_id)::int as n from poll_votes where post_id = any(${ids}::int[]) group by post_id`,
+  ]);
+  const now = Date.now();
+  for (const p of posts) {
+    const myVotes = mine.filter((m) => m.post_id === p.id).map((m) => m.option_id);
+    const closed = !!p.poll_closes_at && p.poll_closes_at.getTime() <= now;
+    const canManage = user.role === "ADMIN" || p.author_id === user.id;
+    const showResults = canManage || closed || myVotes.length > 0;
+    map.set(p.id, {
+      multi: p.poll_multi,
+      closesAt: iso(p.poll_closes_at),
+      closed,
+      options: options.filter((o) => o.post_id === p.id).map((o) => ({ id: o.id, label: o.label, votes: showResults ? o.votes : null })),
+      mine: myVotes,
+      voters: showResults ? (voters.find((v) => v.post_id === p.id)?.n ?? 0) : null,
+      canVote: !closed && p.author_id !== user.id,
+      canManage,
+    });
+  }
+  return map;
+}
+
+export type PollDetails = {
+  options: { id: number; label: string; voters: { id: number; name: string; role: Role }[] }[];
+  /** Parents who can see the poll but haven't voted. */
+  noVote: { id: number; name: string }[];
+};
+
+/** Who picked what. Check the viewer may manage the poll before calling. */
+export async function pollDetails(postId: number): Promise<PollDetails> {
+  const [options, votes] = await Promise.all([
+    sql<{ id: number; label: string }[]>`select id, label from poll_options where post_id = ${postId} order by position`,
+    sql<{ option_id: number; id: number; name: string; role: Role }[]>`
+      select v.option_id, u.id, u.name, u.role from poll_votes v join users u on u.id = v.user_id
+      where v.post_id = ${postId} order by u.name`,
+  ]);
+  const voted = new Set(votes.map((v) => v.id));
+  const parents = (await postAudience(postId)).filter((u) => u.role === "PARENT" && !voted.has(u.id));
+  return {
+    options: options.map((o) => ({
+      id: o.id, label: o.label,
+      voters: votes.filter((v) => v.option_id === o.id).map(({ id, name, role }) => ({ id, name, role })),
+    })),
+    noVote: parents.map(({ id, name }) => ({ id, name })),
+  };
 }
 
 /** Whether this user may see who has answered a permission slip: admins, its author, and teachers of its class. */

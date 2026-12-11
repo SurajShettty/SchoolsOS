@@ -1,4 +1,4 @@
-import { Megaphone, CalendarDays, ClipboardCheck, Sparkles } from "lucide-react";
+import { Megaphone, CalendarDays, ClipboardCheck, Sparkles, BarChart3 } from "lucide-react";
 import type { Role } from "@/lib/auth";
 import type { PostType } from "@/lib/queries";
 import { ROLE_LABEL } from "@/lib/format";
@@ -22,6 +22,7 @@ export const TYPE_META: Record<PostType, { label: string; icon: typeof Megaphone
   EVENT: { label: "Event", icon: CalendarDays, style: "bg-emerald-50 text-emerald-700" },
   PERMISSION: { label: "Permission", icon: ClipboardCheck, style: "bg-violet-50 text-violet-700" },
   UPDATE: { label: "Update", icon: Sparkles, style: "bg-brand-50 text-brand-700" },
+  POLL: { label: "Poll", icon: BarChart3, style: "bg-sky-50 text-sky-700" },
 };
 
 /** compact: on phones, just the icon (the label stays for screen readers and as a tooltip). */

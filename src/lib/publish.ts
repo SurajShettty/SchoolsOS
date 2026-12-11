@@ -28,10 +28,10 @@ export async function sendPostEmails(postId: number, baseUrl: string): Promise<v
   const [p] = await sql<
     { id: number; type: PostType; title: string | null; body: string; author_id: number; author_name: string;
       class_name: string | null; event_at: Date | null; event_location: string | null; respond_by: Date | null;
-      time_zone: string | null; needs_consent: boolean; school_id: number; school_name: string }[]
+      time_zone: string | null; needs_consent: boolean; school_id: number; school_name: string; poll_closes_at: Date | null }[]
   >`
     select p.id, p.type, p.title, p.body, p.author_id, u.name as author_name, c.name as class_name,
-           p.event_at, p.event_location, p.respond_by, p.time_zone, p.needs_consent, p.school_id, s.name as school_name
+           p.event_at, p.event_location, p.respond_by, p.time_zone, p.needs_consent, p.school_id, s.name as school_name, p.poll_closes_at
     from posts p join users u on u.id = p.author_id join schools s on s.id = p.school_id
     left join classes c on c.id = p.class_id
     where p.id = ${postId}`;
@@ -40,6 +40,10 @@ export async function sendPostEmails(postId: number, baseUrl: string): Promise<v
   const info: PostEmailInfo = {
     id: p.id, type: p.type, title: p.title, body: p.body, authorName: p.author_name, className: p.class_name,
     eventAt: p.event_at, eventLocation: p.event_location, respondBy: p.respond_by, needsConsent: p.needs_consent, timeZone: p.time_zone,
+    pollClosesAt: p.poll_closes_at,
+    pollOptions: p.type === "POLL"
+      ? (await sql<{ label: string }[]>`select label from poll_options where post_id = ${p.id} order by position`).map((o) => o.label)
+      : undefined,
   };
   const important = p.type !== "UPDATE";
   // Asking for permission names the parent's own children, and reaches them even with notifications off.

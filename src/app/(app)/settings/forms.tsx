@@ -6,7 +6,7 @@ import { changePassword, updateNotifications, updateSchool, type FormState } fro
 import { keepValues } from "@/lib/keep-values";
 
 const OPTIONS = [
-  { value: "important", label: "Announcements, events and permission requests", hint: "Recommended. Skips everyday class updates. Includes new private messages." },
+  { value: "important", label: "Announcements, events, polls and permission requests", hint: "Recommended. Skips everyday class updates. Includes new private messages." },
   { value: "all", label: "Every post", hint: "Including photos and class updates, plus new private messages." },
   { value: "none", label: "Only permission requests", hint: "When your child needs your yes or no, you'll still hear about it. Everything else waits until you open SchoolsOS." },
 ] as const;

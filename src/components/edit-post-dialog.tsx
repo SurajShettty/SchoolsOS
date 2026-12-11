@@ -106,13 +106,13 @@ export function EditPostDialog({ post, onClose }: { post: EditablePost; onClose:
           {post.type !== "UPDATE" && (
             <div>
               <label className="label" htmlFor={`edit-title-${post.id}`}>
-                {post.type === "EVENT" ? "Event name" : post.type === "PERMISSION" ? "What you need permission for" : "Headline"}
+                {post.type === "EVENT" ? "Event name" : post.needsConsent ? "What you need permission for" : post.type === "POLL" ? "Question" : "Headline"}
               </label>
               <input
                 id={`edit-title-${post.id}`}
                 name="title"
                 defaultValue={post.title ?? ""}
-                required={post.type === "EVENT" || post.type === "PERMISSION"}
+                required={post.type === "EVENT" || post.type === "POLL" || post.needsConsent}
                 maxLength={120}
                 className="input font-medium"
               />
@@ -120,14 +120,16 @@ export function EditPostDialog({ post, onClose }: { post: EditablePost; onClose:
           )}
 
           <div>
-            <label className="label" htmlFor={`edit-body-${post.id}`}>Post</label>
+            <label className="label" htmlFor={`edit-body-${post.id}`}>
+              {post.type === "POLL" ? <>Details <span className="font-normal text-slate-400">(optional)</span></> : "Post"}
+            </label>
             <textarea
               ref={bodyRef}
               id={`edit-body-${post.id}`}
               name="body"
               defaultValue={post.body}
               rows={6}
-              required
+              required={post.type !== "POLL"}
               maxLength={5000}
               className="input resize-y leading-relaxed"
             />
