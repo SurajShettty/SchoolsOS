@@ -8,8 +8,7 @@ import { Avatar } from "@/components/avatar";
 
 export default async function ClassesPage() {
   const admin = await requireUser(["ADMIN"]);
-  const classes = listClassesDetailed(admin.schoolId);
-  const options = listClasses(admin.schoolId);
+  const [classes, options] = await Promise.all([listClassesDetailed(admin.schoolId), listClasses(admin.schoolId)]);
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-10">

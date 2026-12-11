@@ -5,7 +5,7 @@ import { eventParts } from "@/lib/format";
 
 export default async function EventsPage() {
   const user = await requireUser();
-  const { upcoming, past } = eventTimeline(user);
+  const { upcoming, past } = await eventTimeline(user);
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 lg:py-10">

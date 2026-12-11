@@ -6,14 +6,25 @@ import { Avatar } from "./avatar";
 import { RoleBadge, TypeBadge } from "./badges";
 import { PostFooter } from "./post-footer";
 import { PostMenu } from "./post-menu";
+import { ReceiptButton } from "./receipts";
 
-export function PostCard({ post, viewer }: { post: PostView; viewer: CurrentUser }) {
+export function PostCard({
+  post,
+  viewer,
+  receipt,
+}: {
+  post: PostView;
+  viewer: CurrentUser;
+  /** Parent read counts; only passed when the viewer may see them (author or admin). */
+  receipt?: { seen: number; total: number };
+}) {
   const canDelete = viewer.role === "ADMIN" || viewer.id === post.author.id;
   const canPin = viewer.role === "ADMIN";
+  const canEdit = viewer.role !== "PARENT" && canDelete;
   const ev = post.eventAt ? eventParts(post.eventAt) : null;
 
   return (
-    <article className={`card overflow-hidden ${post.pinned ? "ring-1 ring-brand-100" : ""}`}>
+    <article data-post-id={post.id} className={`card overflow-hidden ${post.pinned ? "ring-1 ring-brand-100" : ""}`}>
       {post.pinned && (
         <div className="flex items-center gap-1.5 bg-brand-50/70 px-5 py-2 text-xs font-medium text-brand-700">
           <Pin className="h-3.5 w-3.5" /> Pinned by the school
@@ -37,12 +48,34 @@ export function PostCard({ post, viewer }: { post: PostView; viewer: CurrentUser
               </span>
               <span aria-hidden>·</span>
               <time dateTime={post.createdAt}>{timeAgo(post.createdAt)}</time>
+              {post.editedAt && (
+                <span title={`Edited ${new Date(post.editedAt).toUTCString()}`}>· Edited</span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-1">
             <TypeBadge type={post.type} />
             {(canDelete || canPin) && (
-              <PostMenu postId={post.id} pinned={post.pinned} canDelete={canDelete} canPin={canPin} />
+              <PostMenu
+                postId={post.id}
+                pinned={post.pinned}
+                canDelete={canDelete}
+                canPin={canPin}
+                editable={
+                  canEdit
+                    ? {
+                        id: post.id,
+                        type: post.type,
+                        title: post.title,
+                        body: post.body,
+                        image: post.image,
+                        eventAt: post.eventAt,
+                        eventLocation: post.eventLocation,
+                        className: post.className,
+                      }
+                    : undefined
+                }
+              />
             )}
           </div>
         </header>
@@ -80,6 +113,8 @@ export function PostCard({ post, viewer }: { post: PostView; viewer: CurrentUser
         // eslint-disable-next-line @next/next/no-img-element
         <img src={post.image} alt="" className="max-h-[480px] w-full border-y border-slate-100 object-cover" loading="lazy" />
       )}
+
+      {receipt && receipt.total > 0 && <ReceiptButton postId={post.id} seen={receipt.seen} total={receipt.total} />}
 
       <PostFooter
         postId={post.id}

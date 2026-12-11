@@ -5,8 +5,8 @@ import { childrenOf, classesForUser, schoolStats, upcomingEvents } from "@/lib/q
 import { eventParts } from "@/lib/format";
 import { Avatar } from "./avatar";
 
-export function RightRail({ user }: { user: CurrentUser }) {
-  const events = upcomingEvents(user, 4);
+export async function RightRail({ user }: { user: CurrentUser }) {
+  const events = await upcomingEvents(user, 4);
 
   return (
     <aside className="space-y-5">
@@ -48,8 +48,8 @@ export function RightRail({ user }: { user: CurrentUser }) {
   );
 }
 
-function ChildrenCard({ parentId }: { parentId: number }) {
-  const kids = childrenOf(parentId);
+async function ChildrenCard({ parentId }: { parentId: number }) {
+  const kids = await childrenOf(parentId);
   return (
     <section className="card p-5">
       <h2 className="text-sm font-semibold text-slate-900">Your children</h2>
@@ -72,8 +72,8 @@ function ChildrenCard({ parentId }: { parentId: number }) {
   );
 }
 
-function ClassesCard({ user }: { user: CurrentUser }) {
-  const classes = classesForUser(user);
+async function ClassesCard({ user }: { user: CurrentUser }) {
+  const classes = await classesForUser(user);
   return (
     <section className="card p-5">
       <h2 className="text-sm font-semibold text-slate-900">Your classes</h2>
@@ -95,8 +95,8 @@ function ClassesCard({ user }: { user: CurrentUser }) {
   );
 }
 
-function StatsCard({ schoolId }: { schoolId: number }) {
-  const s = schoolStats(schoolId);
+async function StatsCard({ schoolId }: { schoolId: number }) {
+  const s = await schoolStats(schoolId);
   const items = [
     { label: "Teachers", value: s.teachers, href: "/admin/people" },
     { label: "Parents", value: s.parents, href: "/admin/people" },

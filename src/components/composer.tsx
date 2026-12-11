@@ -6,6 +6,7 @@ import { createPost, type FormState } from "@/lib/actions";
 import type { ClassRow, PostType } from "@/lib/queries";
 import { TYPE_META } from "./badges";
 import { Avatar } from "./avatar";
+import { keepValues } from "@/lib/keep-values";
 
 const TYPES: PostType[] = ["UPDATE", "ANNOUNCEMENT", "EVENT"];
 
@@ -55,7 +56,7 @@ export function Composer({
   }
 
   return (
-    <form ref={formRef} action={action} className="card p-4 sm:p-5">
+    <form ref={formRef} onSubmit={keepValues(action)} className="card p-4 sm:p-5">
       <div className="flex items-center justify-between">
         <div className="flex gap-1.5">
           {TYPES.map((t) => {

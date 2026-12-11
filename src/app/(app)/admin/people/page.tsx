@@ -6,6 +6,8 @@ import { Avatar } from "@/components/avatar";
 import { RoleBadge } from "@/components/badges";
 import { AddPersonForm } from "@/components/admin/add-person-form";
 import { ConfirmDelete } from "@/components/admin/confirm-button";
+import { PasswordLinkButton } from "@/components/admin/password-link-button";
+import { Upload } from "lucide-react";
 
 const FILTERS: { label: string; role?: Role }[] = [
   { label: "Everyone" },
@@ -18,13 +20,24 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
   const admin = await requireUser(["ADMIN"]);
   const sp = await searchParams;
   const role = FILTERS.find((f) => f.role === sp.role)?.role;
-  const everyone = listPeople(admin.schoolId);
+  const [everyone, classes, students] = await Promise.all([
+    listPeople(admin.schoolId),
+    listClasses(admin.schoolId),
+    listStudents(admin.schoolId),
+  ]);
   const people = role ? everyone.filter((p) => p.role === role) : everyone;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-10">
-      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">People</h1>
-      <p className="mt-1 text-sm text-slate-500">Create logins for teachers and parents, and control what they can see.</p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">People</h1>
+          <p className="mt-1 text-sm text-slate-500">Create logins for teachers and parents, and control what they can see.</p>
+        </div>
+        <Link href="/admin/import" className="btn bg-white text-slate-700 ring-1 ring-slate-200 hover:ring-slate-300">
+          <Upload className="h-4 w-4" /> Import from CSV
+        </Link>
+      </div>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section className="card min-w-0 overflow-hidden">
@@ -54,6 +67,12 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-slate-900">{p.name}</span>
                     <RoleBadge role={p.role} />
+                    {p.invitePending && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">Invite sent</span>
+                    )}
+                    {p.mustChangePassword && (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">Temporary password</span>
+                    )}
                   </div>
                   <p className="truncate text-xs text-slate-500">
                     {p.email}
@@ -70,6 +89,7 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
                     </div>
                   )}
                 </div>
+                {p.id !== admin.id && <PasswordLinkButton userId={p.id} name={p.name} />}
                 {p.id !== admin.id && (
                   <ConfirmDelete
                     action={deletePerson.bind(null, p.id)}
@@ -83,7 +103,7 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
         </section>
 
         <div>
-          <AddPersonForm classes={listClasses(admin.schoolId)} students={listStudents(admin.schoolId)} />
+          <AddPersonForm classes={classes} students={students} />
         </div>
       </div>
     </div>

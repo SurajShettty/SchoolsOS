@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, CalendarDays, Users, School } from "lucide-react";
+import { Home, CalendarDays, Users, School, Settings, MessageCircle } from "lucide-react";
+import { UnreadBadge } from "./unread-messages";
 
-const ICONS = { home: Home, events: CalendarDays, people: Users, classes: School };
-export type NavItem = { href: string; label: string; icon: keyof typeof ICONS };
+const ICONS = { home: Home, events: CalendarDays, people: Users, classes: School, settings: Settings, messages: MessageCircle };
+export type NavItem = { href: string; label: string; icon: keyof typeof ICONS; unreadBadge?: boolean };
 
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
@@ -28,6 +29,7 @@ export function SideNav({ items }: { items: NavItem[] }) {
           >
             <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.25 : 1.75} />
             {item.label}
+            {item.unreadBadge && <UnreadBadge className="ml-auto" />}
           </Link>
         );
       })}
@@ -51,7 +53,10 @@ export function BottomNav({ items }: { items: NavItem[] }) {
                 active ? "text-brand-700" : "text-slate-500"
               }`}
             >
-              <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} />
+              <span className="relative">
+                <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} />
+                {item.unreadBadge && <UnreadBadge className="absolute -top-1.5 left-3 h-4 min-w-4 px-1 text-[10px]" />}
+              </span>
               {item.label}
             </Link>
           );

@@ -4,6 +4,7 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { Loader2, UserPlus, CheckCircle2 } from "lucide-react";
 import { createPerson, type FormState } from "@/lib/actions";
 import type { ClassRow } from "@/lib/queries";
+import { keepValues } from "@/lib/keep-values";
 
 type Student = { id: number; name: string; className: string | null };
 
@@ -17,7 +18,7 @@ export function AddPersonForm({ classes, students }: { classes: ClassRow[]; stud
   }, [state.ok, state.at]);
 
   return (
-    <form ref={formRef} action={action} className="card space-y-4 p-5">
+    <form ref={formRef} onSubmit={keepValues(action)} className="card space-y-4 p-5">
       <div className="flex items-center gap-2">
         <UserPlus className="h-4 w-4 text-brand-600" />
         <h2 className="text-sm font-semibold text-slate-900">Add a person</h2>
@@ -59,8 +60,11 @@ export function AddPersonForm({ classes, students }: { classes: ClassRow[]; stud
         </div>
       )}
       <div>
-        <label className="label" htmlFor="p-password">Temporary password</label>
-        <input id="p-password" name="password" type="text" minLength={8} required className="input" placeholder="At least 8 characters" />
+        <label className="label" htmlFor="p-password">Temporary password (optional)</label>
+        <input id="p-password" name="password" type="text" minLength={8} className="input" placeholder="Leave blank to email an invite" />
+        <p className="mt-1.5 text-xs text-slate-400">
+          Blank: we email them a link to set their own password. Filled in: share it yourself; they must change it when they first sign in.
+        </p>
       </div>
 
       {role === "TEACHER" && classes.length > 0 && (
@@ -101,7 +105,8 @@ export function AddPersonForm({ classes, students }: { classes: ClassRow[]; stud
       {state.error && <p role="alert" className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">{state.error}</p>}
       {state.ok && !pending && (
         <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-700">
-          <CheckCircle2 className="h-4 w-4" /> Account created. Share the email and password with them.
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          {state.invited ? "Account created and invite emailed." : "Account created. Share the email and temporary password with them."}
         </p>
       )}
 

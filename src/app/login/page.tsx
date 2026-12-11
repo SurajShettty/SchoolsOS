@@ -3,7 +3,8 @@ import { GraduationCap, Megaphone, CalendarDays, Users } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
 import { LoginForm } from "./login-form";
 
-export default async function LoginPage() {
+export default async function LoginPage({ searchParams }: PageProps<"/login">) {
+  const { next } = await searchParams;
   if (await getCurrentUser()) redirect("/");
 
   return (
@@ -52,7 +53,7 @@ export default async function LoginPage() {
           </div>
           <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Welcome back</h2>
           <p className="mt-1.5 text-sm text-slate-500">Sign in with the account your school gave you.</p>
-          <LoginForm />
+          <LoginForm next={typeof next === "string" ? next : ""} />
         </div>
       </section>
     </main>

@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { Inbox } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { classesForUser, getFeed, postableClasses, type PostType } from "@/lib/queries";
+import { classesForUser, getFeed, postableClasses, receiptCounts, type PostType } from "@/lib/queries";
 import { Composer } from "@/components/composer";
 import { PostCard } from "@/components/post-card";
 import { RightRail } from "@/components/right-rail";
+import { ReadTracker } from "@/components/read-tracker";
 
 const TABS: { label: string; type?: PostType }[] = [
   { label: "All" },
@@ -17,11 +18,15 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
   const user = await requireUser();
   const sp = await searchParams;
   const type = TABS.find((t) => t.type === sp.type)?.type;
-  const classes = classesForUser(user);
+  const classes = await classesForUser(user);
   const classId = classes.find((c) => String(c.id) === sp.class)?.id;
 
-  const posts = getFeed(user, { type, classId });
+  const [posts, postable] = await Promise.all([getFeed(user, { type, classId }), postableClasses(user)]);
   const canPost = user.role !== "PARENT";
+  // Read receipts: admins see them on every post, teachers on their own.
+  const receipts = await receiptCounts(
+    posts.filter((p) => user.role === "ADMIN" || p.author.id === user.id).map((p) => p.id),
+  );
 
   const href = (next: { type?: string; class?: number }) => {
     const q = new URLSearchParams();
@@ -35,6 +40,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
 
   return (
     <div className="mx-auto grid max-w-6xl gap-8 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:py-10">
+      <ReadTracker />
       <main className="min-w-0 space-y-5">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Hi, {firstName} 👋</h1>
@@ -45,7 +51,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
           </p>
         </div>
 
-        {canPost && <Composer userName={user.name} isAdmin={user.role === "ADMIN"} classes={postableClasses(user)} />}
+        {canPost && <Composer userName={user.name} isAdmin={user.role === "ADMIN"} classes={postable} />}
 
         <div className="space-y-3">
           <div className="flex gap-1 overflow-x-auto rounded-xl bg-slate-200/50 p-1">
@@ -90,7 +96,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
         ) : (
           <div className="space-y-5">
             {posts.map((p) => (
-              <PostCard key={p.id} post={p} viewer={user} />
+              <PostCard key={p.id} post={p} viewer={user} receipt={receipts.get(p.id)} />
             ))}
           </div>
         )}

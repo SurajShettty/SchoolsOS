@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useActionState, useRef } from "react";
 import { Loader2 } from "lucide-react";
 import { login, type FormState } from "@/lib/actions";
+import { keepValues } from "@/lib/keep-values";
 
 const DEMO = [
   { role: "Admin", email: "admin@greenwood.edu" },
@@ -10,20 +12,24 @@ const DEMO = [
   { role: "Parent", email: "parent@greenwood.edu" },
 ];
 
-export function LoginForm() {
+export function LoginForm({ next }: { next: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(login, {});
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
 
   return (
     <>
-      <form action={action} className="mt-8 space-y-4">
+      <form onSubmit={keepValues(action)} className="mt-8 space-y-4">
+        <input type="hidden" name="next" value={next} />
         <div>
           <label htmlFor="email" className="label">Email</label>
           <input ref={emailRef} id="email" name="email" type="email" autoComplete="email" required className="input" placeholder="you@school.edu" />
         </div>
         <div>
-          <label htmlFor="password" className="label">Password</label>
+          <div className="flex items-center justify-between">
+            <label htmlFor="password" className="label">Password</label>
+            <Link href="/forgot-password" className="mb-1.5 text-xs font-medium text-brand-600 hover:text-brand-700">Forgot password?</Link>
+          </div>
           <input ref={passwordRef} id="password" name="password" type="password" autoComplete="current-password" required className="input" />
         </div>
         {state.error && (

@@ -3,7 +3,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import crypto from "node:crypto";
-import { db } from "./db";
+import { sql } from "./db";
 
 export const SESSION_COOKIE = "sos_session";
 const SESSION_DAYS = 30;
@@ -19,16 +19,14 @@ export type CurrentUser = {
   title: string | null;
   schoolName: string;
   schoolTagline: string | null;
+  mustChangePassword: boolean;
+  notify: "all" | "important" | "none";
 };
 
 export async function createSession(userId: number) {
   const token = crypto.randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
-  db.prepare("INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)").run(
-    token,
-    userId,
-    expires.toISOString(),
-  );
+  await sql`insert into sessions (token, user_id, expires_at) values (${token}, ${userId}, ${expires})`;
   const store = await cookies();
   store.set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -42,7 +40,7 @@ export async function createSession(userId: number) {
 export async function destroySession() {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
-  if (token) db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  if (token) await sql`delete from sessions where token = ${token}`;
   store.delete(SESSION_COOKIE);
 }
 
@@ -50,26 +48,26 @@ export async function destroySession() {
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const row = db
-    .prepare(
-      `SELECT u.id, u.school_id, u.name, u.email, u.role, u.title, s.name AS school_name, s.tagline,
-              se.expires_at
-       FROM sessions se
-       JOIN users u ON u.id = se.user_id
-       JOIN schools s ON s.id = u.school_id
-       WHERE se.token = ?`,
-    )
-    .get(token) as Record<string, string | number | null> | undefined;
-  if (!row || new Date(String(row.expires_at)) < new Date()) return null;
+  const [row] = await sql<
+    { id: number; school_id: number; name: string; email: string; role: Role; title: string | null; school_name: string; tagline: string | null; must_change_password: boolean; notify: "all" | "important" | "none" }[]
+  >`
+    select u.id, u.school_id, u.name, u.email, u.role, u.title, u.must_change_password, u.notify, s.name as school_name, s.tagline
+    from sessions se
+    join users u on u.id = se.user_id
+    join schools s on s.id = u.school_id
+    where se.token = ${token} and se.expires_at > now()`;
+  if (!row) return null;
   return {
-    id: Number(row.id),
-    schoolId: Number(row.school_id),
-    name: String(row.name),
-    email: String(row.email),
-    role: row.role as Role,
-    title: (row.title as string) || null,
-    schoolName: String(row.school_name),
-    schoolTagline: (row.tagline as string) || null,
+    id: row.id,
+    schoolId: row.school_id,
+    name: row.name,
+    email: row.email,
+    role: row.role,
+    title: row.title || null,
+    schoolName: row.school_name,
+    schoolTagline: row.tagline || null,
+    mustChangePassword: row.must_change_password,
+    notify: row.notify,
   };
 });
 

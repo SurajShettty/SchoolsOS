@@ -5,6 +5,7 @@ import { Heart, MessageCircle, SendHorizontal, Trash2 } from "lucide-react";
 import { addComment, deleteComment, toggleLike, type FormState } from "@/lib/actions";
 import type { CommentView } from "@/lib/queries";
 import { Avatar } from "./avatar";
+import { keepValues } from "@/lib/keep-values";
 
 type Comment = CommentView & { ago: string };
 
@@ -80,7 +81,7 @@ export function PostFooter({
             <CommentItem key={c.id} comment={c} canDelete={viewer.isAdmin || viewer.id === c.author.id} />
           ))}
 
-          <form ref={formRef} action={action} className="flex items-center gap-2 pt-1">
+          <form ref={formRef} onSubmit={keepValues(action)} className="flex items-center gap-2 pt-1">
             <Avatar name={viewer.name} size="sm" />
             <div className="relative flex-1">
               <input

@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useRef } from "react";
 import { Loader2, Plus } from "lucide-react";
 import type { FormState } from "@/lib/actions";
+import { keepValues } from "@/lib/keep-values";
 
 /** One-line "add" form used on the classes page. */
 export function InlineForm({
@@ -23,7 +24,7 @@ export function InlineForm({
   }, [state.ok, state.at]);
 
   return (
-    <form ref={ref} action={formAction}>
+    <form ref={ref} onSubmit={keepValues(formAction)}>
       <div className="flex flex-col gap-2 sm:flex-row">
         <input name="name" required placeholder={placeholder} className="input flex-1" />
         {children}

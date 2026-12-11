@@ -42,3 +42,4 @@ next-env.d.ts
 
 # local database and uploaded files
 /data/
+!.env.example
