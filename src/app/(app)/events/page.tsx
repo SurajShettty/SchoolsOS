@@ -1,0 +1,69 @@
+import { CalendarDays, Clock, MapPin, Users, Globe2 } from "lucide-react";
+import { requireUser } from "@/lib/auth";
+import { eventTimeline, type PostView } from "@/lib/queries";
+import { eventParts } from "@/lib/format";
+
+export default async function EventsPage() {
+  const user = await requireUser();
+  const { upcoming, past } = eventTimeline(user);
+
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6 lg:py-10">
+      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Events</h1>
+      <p className="mt-1 text-sm text-slate-500">Everything coming up at school, in date order.</p>
+
+      {upcoming.length === 0 ? (
+        <div className="card mt-6 flex flex-col items-center px-6 py-16 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+            <CalendarDays className="h-6 w-6" />
+          </span>
+          <p className="mt-4 font-medium text-slate-900">No upcoming events</p>
+          <p className="mt-1 text-sm text-slate-500">When the school schedules something, it will show up here.</p>
+        </div>
+      ) : (
+        <ul className="mt-6 space-y-3">
+          {upcoming.map((e) => (
+            <EventRow key={e.id} event={e} />
+          ))}
+        </ul>
+      )}
+
+      {past.length > 0 && (
+        <>
+          <h2 className="mt-10 text-sm font-semibold text-slate-500">Past events</h2>
+          <ul className="mt-3 space-y-3 opacity-70">
+            {past.map((e) => (
+              <EventRow key={e.id} event={e} />
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function EventRow({ event }: { event: PostView }) {
+  const p = eventParts(event.eventAt!);
+  return (
+    <li className="card flex gap-4 p-4 sm:p-5">
+      <div className="flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-2xl bg-emerald-50 text-center">
+        <span className="text-[11px] font-semibold tracking-wider text-emerald-600">{p.month}</span>
+        <span className="text-2xl leading-none font-semibold text-slate-900">{p.day}</span>
+      </div>
+      <div className="min-w-0 flex-1">
+        <h3 className="font-semibold text-slate-900">{event.title}</h3>
+        <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+          <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{p.weekday}, {p.time}</span>
+          {event.eventLocation && (
+            <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5" />{event.eventLocation}</span>
+          )}
+          <span className="inline-flex items-center gap-1">
+            {event.className ? <Users className="h-3.5 w-3.5" /> : <Globe2 className="h-3.5 w-3.5" />}
+            {event.className ?? "Whole school"}
+          </span>
+        </div>
+        <p className="mt-2 line-clamp-2 text-sm text-slate-600">{event.body}</p>
+      </div>
+    </li>
+  );
+}
