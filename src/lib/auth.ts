@@ -30,6 +30,7 @@ export async function createSession(userId: number) {
   const token = crypto.randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 86400_000);
   await sql`insert into sessions (token, user_id, expires_at) values (${token}, ${userId}, ${expires})`;
+  await sql`update users set last_seen_at = now() where id = ${userId}`;
   const store = await cookies();
   store.set(SESSION_COOKIE, token, {
     httpOnly: true,
@@ -52,14 +53,19 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const [row] = await sql<
-    { id: number; school_id: number; name: string; email: string; role: Role; title: string | null; school_name: string; tagline: string | null; school_tz: string | null; must_change_password: boolean; notify: "all" | "important" | "none" }[]
+    { id: number; school_id: number; name: string; email: string; role: Role; title: string | null; school_name: string; tagline: string | null; school_tz: string | null; must_change_password: boolean; notify: "all" | "important" | "none"; seen_recently: boolean }[]
   >`
-    select u.id, u.school_id, u.name, u.email, u.role, u.title, u.must_change_password, u.notify, s.name as school_name, s.tagline, s.time_zone as school_tz
+    select u.id, u.school_id, u.name, u.email, u.role, u.title, u.must_change_password, u.notify, s.name as school_name, s.tagline, s.time_zone as school_tz,
+           coalesce(u.last_seen_at > now() - interval '10 minutes', false) as seen_recently
     from sessions se
     join users u on u.id = se.user_id
     join schools s on s.id = u.school_id
     where se.token = ${token} and se.expires_at > now()`;
   if (!row) return null;
+  // Remember when they were last here, at most every 10 minutes; don't hold up the page for it.
+  if (!row.seen_recently) {
+    sql`update users set last_seen_at = now() where id = ${row.id}`.catch((e) => console.error("last_seen_at:", e));
+  }
   return {
     id: row.id,
     schoolId: row.school_id,

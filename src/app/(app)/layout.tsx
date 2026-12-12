@@ -20,6 +20,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/", label: "Feed", icon: "home" },
     { href: "/events", label: "Events", icon: "events" },
   ];
+  // Phones get at most five tabs; staff's less frequent pages go under More.
+  const staffMore = user.role === "TEACHER" ? ("more" as const) : undefined;
+  const adminMore = user.role === "ADMIN" ? ("more" as const) : undefined;
+  if (user.role !== "PARENT") items.splice(1, 0, { href: "/dashboard", label: "Dashboard", icon: "dashboard", phone: staffMore });
   // Staff see how many of today's absences nobody has marked seen yet.
   const unseenAbsences = user.role === "PARENT" ? 0 : (await absentToday(user)).filter((a) => !a.seenBy).length;
   items.push({
@@ -28,11 +32,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   });
   const messaging = canMessage(user);
   if (messaging) items.splice(1, 0, { href: "/messages", label: "Messages", icon: "messages", unreadBadge: true });
+  if (user.role === "TEACHER") items.push({ href: "/students", label: "Students", icon: "students", phone: "more" });
   if (user.role === "ADMIN") {
-    items.push({ href: "/admin/people", label: "People", icon: "people" });
-    items.push({ href: "/admin/classes", label: "Classes", icon: "classes" });
+    items.push({ href: "/admin/people", label: "People", icon: "people", phone: "more" });
+    items.push({ href: "/admin/students", label: "Students", icon: "students", phone: "more" });
+    items.push({ href: "/admin/classes", label: "Classes", icon: "classes", phone: "more" });
+    items.push({ href: "/admin/engagement", label: "Engagement", icon: "engagement", phone: "more" });
   }
-  items.push({ href: "/settings", label: "Settings", icon: "settings" });
+  items.push({ href: "/settings", label: "Settings", icon: "settings", phone: staffMore ?? adminMore });
 
   return (
     <UnreadMessagesProvider initial={messaging ? await unreadMessageCount(user) : 0} enabled={messaging}>

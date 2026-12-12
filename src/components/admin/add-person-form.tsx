@@ -87,7 +87,7 @@ export function AddPersonForm({ classes, students }: { classes: ClassRow[]; stud
         <fieldset>
           <legend className="label">Their children</legend>
           {students.length === 0 ? (
-            <p className="text-xs text-slate-500">Add students under Classes first.</p>
+            <p className="text-xs text-slate-500">Add students under Students first.</p>
           ) : (
             <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl border border-slate-200 p-2">
               {students.map((s) => (

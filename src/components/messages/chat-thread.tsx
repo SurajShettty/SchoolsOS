@@ -10,6 +10,8 @@ import { ChildSwitcher } from "./child-switcher";
 import { useUnreadMessages } from "../unread-messages";
 import { Avatar } from "../avatar";
 import { RoleBadge } from "../badges";
+import { OfficeHoursNotice } from "./office-hours-notice";
+import type { OfficeStatus } from "@/lib/office-hours";
 
 const POLL_MS = 4000;
 const MAX = 2000;
@@ -32,8 +34,14 @@ export function ChatThread({
   initialMessages,
   myId,
   siblings,
+  timeZone,
+  officeStatus,
 }: {
   conversation: ConversationDetail;
+  /** The school's time zone, for the teacher's office hours. */
+  timeZone: string;
+  /** Whether the teacher is in office hours as the page was made; the notice updates itself after that. */
+  officeStatus: OfficeStatus | null;
   initialMessages: MessageView[];
   myId: number;
   /** Children this teacher and parent share; more than one shows a switcher. */
@@ -240,6 +248,14 @@ export function ChatThread({
           }}
           className="border-t border-slate-100 p-3 sm:px-5"
         >
+          {conversation.otherOfficeHours && officeStatus && (
+            <OfficeHoursNotice
+              hours={conversation.otherOfficeHours}
+              timeZone={timeZone}
+              name={other.name.split(" ")[0]}
+              initial={officeStatus}
+            />
+          )}
           {error && <p className="mb-2 text-xs text-rose-600">{error}</p>}
           <div className="flex items-end gap-2">
             <textarea

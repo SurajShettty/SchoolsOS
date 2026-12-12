@@ -48,6 +48,43 @@ create table if not exists students (
   name text not null
 );
 
+-- Registration number: the school's own id for a student, unique within the school (ignoring case).
+-- Left blank, the school's next number is assigned (from 1001). Numbers are never reused, even after a
+-- student is removed or renumbered; a typed all-digit number above the counter moves it on.
+alter table students add column if not exists registration_number text;
+update students s set registration_number = (b.base + b.rn)::text
+from (
+  select st.id, row_number() over (partition by st.school_id order by st.id) as rn,
+    coalesce((select max(x.registration_number::bigint) from students x
+              where x.school_id = st.school_id and x.registration_number ~ '^[0-9]{1,15}$'), 1000) as base
+  from students st where st.registration_number is null or btrim(st.registration_number) = ''
+) b
+where s.id = b.id;
+alter table students alter column registration_number set not null;
+create unique index if not exists students_registration_key on students (school_id, lower(registration_number));
+alter table schools add column if not exists last_registration_number bigint not null default 1000;
+update schools sc set last_registration_number = greatest(sc.last_registration_number,
+  coalesce((select max(st.registration_number::bigint) from students st
+            where st.school_id = sc.id and st.registration_number ~ '^[0-9]{1,15}$'), 0));
+
+create or replace function assign_registration_number() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  new.registration_number := nullif(btrim(new.registration_number), '');
+  if new.registration_number is null then
+    -- The school row's lock makes students added at the same time take turns.
+    update schools sc set last_registration_number = greatest(sc.last_registration_number,
+        coalesce((select max(st.registration_number::bigint) from students st
+                  where st.school_id = sc.id and st.registration_number ~ '^[0-9]{1,15}$'), 0)) + 1
+      where sc.id = new.school_id
+      returning sc.last_registration_number::text into new.registration_number;
+  end if;
+  return new;
+end $$;
+drop trigger if exists students_registration_number on students;
+create trigger students_registration_number before insert on students
+  for each row execute function assign_registration_number();
+
 create table if not exists parent_students (
   parent_id integer not null references users(id) on delete cascade,
   student_id integer not null references students(id) on delete cascade,
@@ -311,6 +348,59 @@ create index if not exists poll_votes_post_user_idx on poll_votes (post_id, user
 -- Old permission slips become announcements that ask; their answers are kept.
 update posts set type = 'ANNOUNCEMENT', needs_consent = true where type = 'PERMISSION';
 
+-- ---------- Engagement ----------
+-- When someone last used SchoolsOS (set at sign-in, refreshed while they use it), so admins
+-- can see parents who never signed in or have stopped coming. For people from before this was
+-- recorded, estimate it from what they did: opening posts, comments, messages, answers, sign-ins.
+alter table users add column if not exists last_seen_at timestamptz;
+update users u set last_seen_at = x.seen
+from (
+  select u2.id, greatest(
+    (select max(read_at) from post_reads r where r.user_id = u2.id),
+    (select max(created_at) from comments c where c.user_id = u2.id),
+    (select max(created_at) from messages m where m.sender_id = u2.id),
+    (select max(answered_at) from consent_responses cr where cr.parent_id = u2.id),
+    (select max(used_at) from password_tokens t where t.user_id = u2.id),
+    (select max(expires_at) - interval '30 days' from sessions se where se.user_id = u2.id)
+  ) as seen
+  from users u2 where u2.last_seen_at is null
+) x
+where u.id = x.id and x.seen is not null;
+
+-- Teachers' office hours for messages ({"days":[1..5],"start":"08:00","end":"16:00"}, in the
+-- school's time zone). Outside them, parents are told when to expect a reply. Null: none set.
+alter table users add column if not exists office_hours jsonb;
+
+-- ---------- Platform (super admin) ----------
+-- The people who run SchoolsOS itself. They sit above every school, so they are not users of
+-- any school: their own accounts, sessions (only a hash of the token is stored) and sign-in log.
+-- Add one with: npm run platform:add-admin -- you@example.com "Your Name"
+create table if not exists platform_admins (
+  id integer generated always as identity primary key,
+  name text not null,
+  email text not null,
+  password_hash text not null,
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz
+);
+create unique index if not exists platform_admins_email_key on platform_admins (lower(email));
+
+create table if not exists platform_sessions (
+  token_hash text primary key,
+  admin_id integer not null references platform_admins(id) on delete cascade,
+  expires_at timestamptz not null
+);
+create index if not exists platform_sessions_admin_idx on platform_sessions (admin_id);
+
+-- Every sign-in try, so repeated wrong passwords lock that email out for a while.
+create table if not exists platform_login_attempts (
+  id bigint generated always as identity primary key,
+  email text not null,
+  succeeded boolean not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists platform_login_attempts_idx on platform_login_attempts (lower(email), created_at desc);
+
 -- Supabase exposes the public schema through its Data API. The app talks to Postgres
 -- directly, so turn on row level security with no policies: that API can read nothing.
 alter table schools enable row level security;
@@ -336,3 +426,6 @@ alter table meetings enable row level security;
 alter table meeting_slots enable row level security;
 alter table poll_options enable row level security;
 alter table poll_votes enable row level security;
+alter table platform_admins enable row level security;
+alter table platform_sessions enable row level security;
+alter table platform_login_attempts enable row level security;

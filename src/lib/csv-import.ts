@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import type postgres from "postgres";
 import { sql } from "./db";
+import { regNoProblem, tidyRegNo } from "./student-meta";
 
 export type ImportKind = "families" | "teachers";
 export const MAX_ROWS = 2000;
@@ -46,6 +47,7 @@ const norm = (h: string) => h.toLowerCase().replace(/[^a-z0-9]/g, "");
 const HEADERS: Record<ImportKind, Record<string, string[]>> = {
   families: {
     student: ["student", "studentname", "child", "childname", "name"],
+    regNo: ["registrationnumber", "registrationno", "regno", "regnumber", "admissionnumber", "admissionno", "studentid"],
     class: ["class", "classname", "grade", "section", "classsection"],
     parentName: ["parent", "parentname", "parent1", "parent1name", "guardian", "guardianname"],
     parentEmail: ["parentemail", "parent1email", "email", "guardianemail"],
@@ -118,10 +120,12 @@ async function plan(db: Tx, schoolId: number, kind: ImportKind, text: string) {
   const users = await db<{ id: number; email: string; role: string; school_id: number }[]>`
     select id, email, role, school_id from users`;
   const userByEmail = new Map(users.map((u) => [lc(u.email), u]));
-  const students = await db<{ id: number; name: string; class_id: number | null }[]>`
-    select id, name, class_id from students where school_id = ${schoolId}`;
+  const students = await db<{ id: number; name: string; class_id: number | null; registration_number: string }[]>`
+    select id, name, class_id, registration_number from students where school_id = ${schoolId}`;
   const studentKey = (name: string, classId: number | null) => `${lc(name)}|${classId ?? ""}`;
   const studentByKey = new Map(students.map((s) => [studentKey(s.name, s.class_id), s]));
+  const studentByReg = new Map(students.map((s) => [lc(s.registration_number), s]));
+  const fileRegs = new Map<string, string>(); // lc registration number -> "student|class" it was first used for
 
   const newClassNames = new Map<string, string>(); // lc -> display
   const newStudentKeys = new Set<string>();
@@ -133,7 +137,7 @@ async function plan(db: Tx, schoolId: number, kind: ImportKind, text: string) {
 
   // Actions to perform, in order.
   type Op =
-    | { t: "family"; student: string; className: string; parents: { name: string; email: string }[] }
+    | { t: "family"; student: string; regNo: string; className: string; parents: { name: string; email: string }[] }
     | { t: "teacher"; name: string; email: string; title: string | null; classNames: string[] };
   const ops: Op[] = [];
 
@@ -144,6 +148,7 @@ async function plan(db: Tx, schoolId: number, kind: ImportKind, text: string) {
   for (const { line, cells } of records) {
     if (kind === "families") {
       const student = get(cells, "student");
+      const regNo = tidyRegNo(get(cells, "regNo"));
       const className = get(cells, "class");
       const parents = [
         { name: get(cells, "parentName"), email: lc(get(cells, "parentEmail")) },
@@ -163,16 +168,37 @@ async function plan(db: Tx, schoolId: number, kind: ImportKind, text: string) {
                     return u && (u.role !== "PARENT" || u.school_id !== schoolId);
                   })
                 ? `${parents.find((p) => userByEmail.get(p.email))!.email} already belongs to a non-parent account`
-                : null;
+                : regNoProblem(regNo);
       if (problem) {
         rows.push({ line, cells, status: "error", note: problem });
         continue;
       }
 
-      noteClass(className);
       const cls = classByName.get(lc(className));
       const key = studentKey(student, cls?.id ?? null);
-      const isNewStudent = !cls || !studentByKey.has(key);
+      // With a registration number, that number decides which student the row is about.
+      if (regNo) {
+        const owner = studentByReg.get(lc(regNo));
+        const here = `${lc(student)}|${lc(className)}`;
+        const named = cls ? studentByKey.get(key) : undefined;
+        const regProblem =
+          owner && lc(owner.name) !== lc(student)
+            ? `Registration number ${regNo} belongs to ${owner.name}`
+            : !owner && fileRegs.has(lc(regNo)) && fileRegs.get(lc(regNo)) !== here
+              ? `Registration number ${regNo} is used for two students in this file`
+              : !owner && named
+                ? `${named.name} in ${className} already has registration number ${named.registration_number}`
+                : null;
+        if (regProblem) {
+          rows.push({ line, cells, status: "error", note: regProblem });
+          continue;
+        }
+        fileRegs.set(lc(regNo), here);
+      }
+
+      noteClass(className);
+      const byReg = regNo ? studentByReg.get(lc(regNo)) : undefined;
+      const isNewStudent = !byReg && (!cls || !studentByKey.has(key));
       const notes: string[] = [];
       if (isNewStudent) {
         const k = `${lc(student)}|${lc(className)}`;
@@ -191,7 +217,7 @@ async function plan(db: Tx, schoolId: number, kind: ImportKind, text: string) {
         }
         links++;
       }
-      ops.push({ t: "family", student, className, parents });
+      ops.push({ t: "family", student, regNo, className, parents });
       rows.push({ line, cells, status: "ok", note: notes.join(" · ") });
     } else {
       const name = get(cells, "name");
@@ -280,21 +306,26 @@ export async function runImport(schoolId: number, kind: ImportKind, text: string
 
     // Students
     const studentId = new Map<string, number>();
-    for (const s of await tx<{ id: number; name: string; class_id: number | null }[]>`
-      select id, name, class_id from students where school_id = ${schoolId}`) {
+    const studentIdByReg = new Map<string, number>();
+    for (const s of await tx<{ id: number; name: string; class_id: number | null; registration_number: string }[]>`
+      select id, name, class_id, registration_number from students where school_id = ${schoolId}`) {
       studentId.set(`${lc(s.name)}|${s.class_id ?? ""}`, s.id);
+      studentIdByReg.set(lc(s.registration_number), s.id);
     }
 
     for (const op of ops) {
       if (op.t === "family") {
         const cid = classId.get(lc(op.className))!;
         const key = `${lc(op.student)}|${cid}`;
-        let sid = studentId.get(key);
+        let sid = op.regNo ? studentIdByReg.get(lc(op.regNo)) : studentId.get(key);
         if (!sid) {
-          const [s] = await tx<{ id: number }[]>`
-            insert into students (school_id, class_id, name) values (${schoolId}, ${cid}, ${op.student}) returning id`;
+          // A blank registration number gets the school's next number from the database.
+          const [s] = await tx<{ id: number; registration_number: string }[]>`
+            insert into students (school_id, class_id, name, registration_number)
+            values (${schoolId}, ${cid}, ${op.student}, ${op.regNo || null}) returning id, registration_number`;
           sid = s!.id;
           studentId.set(key, sid);
+          studentIdByReg.set(lc(s!.registration_number), sid);
         }
         for (const p of op.parents) {
           const pid = await ensureUser(p.email, p.name, "PARENT", null);

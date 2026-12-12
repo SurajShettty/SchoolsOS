@@ -3,13 +3,18 @@ import { requireUser } from "@/lib/auth";
 import { logout } from "@/lib/actions";
 import { Avatar } from "@/components/avatar";
 import { RoleBadge } from "@/components/badges";
-import { NotificationsForm, ChangePasswordForm, SchoolForm } from "./forms";
+import { NotificationsForm, ChangePasswordForm, OfficeHoursForm, SchoolForm } from "./forms";
+import { sql } from "@/lib/db";
+import { parseOfficeHours } from "@/lib/office-hours";
 import { InstallCard } from "@/components/pwa";
 import { PushCard } from "@/components/push";
 import { pushPublicKey } from "@/lib/push";
 
 export default async function SettingsPage() {
   const user = await requireUser();
+  const officeHours = user.role === "TEACHER"
+    ? parseOfficeHours((await sql<{ office_hours: unknown }[]>`select office_hours from users where id = ${user.id}`)[0]?.office_hours)
+    : null;
   return (
     <div className="mx-auto max-w-2xl space-y-6 px-4 py-6 sm:px-6 lg:py-10">
       <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Settings</h1>
@@ -36,6 +41,7 @@ export default async function SettingsPage() {
       )}
       <InstallCard />
       <PushCard publicKey={pushPublicKey()} userId={user.id} />
+      {user.role === "TEACHER" && <OfficeHoursForm current={officeHours} timeZone={user.schoolTimeZone} />}
       <NotificationsForm current={user.notify} />
       <ChangePasswordForm />
 

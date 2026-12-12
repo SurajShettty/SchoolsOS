@@ -11,9 +11,9 @@ const KINDS: { value: ImportKind; label: string; hint: string; template: string;
   {
     value: "families",
     label: "Students & parents",
-    hint: "One row per student. Siblings can share a parent email.",
+    hint: "One row per student. Siblings can share a parent email. Leave registration_number blank to number new students automatically; when given, it's how existing students are matched.",
     template: "/templates/families.csv",
-    columns: ["student_name", "class", "parent_name", "parent_email", "parent2_name (optional)", "parent2_email (optional)"],
+    columns: ["student_name", "registration_number (optional)", "class", "parent_name", "parent_email", "parent2_name (optional)", "parent2_email (optional)"],
   },
   {
     value: "teachers",

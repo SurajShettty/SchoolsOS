@@ -366,6 +366,7 @@ export type ConsentDetails = {
   students: {
     id: number;
     name: string;
+    registrationNumber: string;
     className: string | null;
     answer: ConsentAnswer | null;
     answeredBy: string | null;
@@ -382,7 +383,7 @@ export async function consentDetails(postId: number): Promise<ConsentDetails | n
   >`select title, body, respond_by, class_id, consent_reminder_at from posts where id = ${postId} and needs_consent`;
   if (!post) return null;
   const students = await sql<ConsentDetails["students"]>`
-    select s.id, s.name, c.name as "className", r.answer, u.name as "answeredBy", r.answered_at as "answeredAt",
+    select s.id, s.name, s.registration_number as "registrationNumber", c.name as "className", r.answer, u.name as "answeredBy", r.answered_at as "answeredAt",
       coalesce((select json_agg(json_build_object(
                   'id', pu.id, 'name', pu.name, 'email', pu.email,
                   'seen', exists (select 1 from post_reads pr where pr.post_id = p.id and pr.user_id = pu.id)
@@ -559,6 +560,9 @@ export type PersonView = {
   role: Role;
   title: string | null;
   links: string[]; // classes for teachers, children for parents
+  /** Teachers: the classes they teach. Parents: their children. For editing. */
+  classIds: number[];
+  studentIds: number[];
   invitePending: boolean;
   mustChangePassword: boolean;
 };
@@ -573,6 +577,8 @@ export async function listPeople(schoolId: number): Promise<PersonView[]> {
                                      join students s on s.id = ps.student_id where ps.parent_id = u.id), '{}')
         else '{}'
       end as links,
+      coalesce((select array_agg(tc.class_id) from teacher_classes tc where tc.teacher_id = u.id), '{}') as "classIds",
+      coalesce((select array_agg(ps.student_id) from parent_students ps where ps.parent_id = u.id), '{}') as "studentIds",
       exists (select 1 from password_tokens t where t.user_id = u.id and t.purpose = 'invite'
               and t.used_at is null and t.expires_at > now()) as "invitePending",
       u.must_change_password as "mustChangePassword"
@@ -581,33 +587,98 @@ export async function listPeople(schoolId: number): Promise<PersonView[]> {
     order by u.role, u.name`);
 }
 
+export type StudentDetail = {
+  id: number;
+  name: string;
+  registrationNumber: string;
+  classId: number | null;
+  /** Parent names, for display. */
+  parents: string[];
+  /** Parent account ids, for choosing (no particular order). */
+  parentIds: number[];
+  /** Each parent's id and name together: use this whenever an action targets one parent. */
+  parentAccounts: { id: number; name: string }[];
+};
+
 export type ClassDetail = {
   id: number;
   name: string;
   teachers: string[];
-  students: { id: number; name: string; parents: string[] }[];
+  teacherIds: number[];
+  students: StudentDetail[];
 };
+
+// A fresh fragment each call: a student's details, expecting students aliased as "s".
+const studentJson = () => sql`json_build_object(
+  'id', s.id, 'name', s.name, 'registrationNumber', s.registration_number, 'classId', s.class_id,
+  'parents', coalesce((select array_agg(pu.name order by pu.name, pu.id) from parent_students ps
+                       join users pu on pu.id = ps.parent_id where ps.student_id = s.id), '{}'),
+  'parentIds', coalesce((select array_agg(ps.parent_id) from parent_students ps where ps.student_id = s.id), '{}'),
+  'parentAccounts', coalesce((select json_agg(json_build_object('id', pu.id, 'name', pu.name) order by pu.name, pu.id)
+                              from parent_students ps join users pu on pu.id = ps.parent_id where ps.student_id = s.id), '[]'))`;
+
+export type StudentFilter = { q: string; classId: number | null; show: "all" | "no-parent" | "no-class" };
+export type StudentRow = StudentDetail & { className: string | null };
+export const STUDENT_PAGE_SIZE = 200;
+
+/**
+ * Students matching a search (name or registration number) and filters, with counts for the filter tabs.
+ * `onlyClasses`: limit everything to these classes (a teacher's own); null for the whole school (admins).
+ */
+export async function searchStudents(schoolId: number, f: StudentFilter, onlyClasses: number[] | null = null) {
+  const everyClass = onlyClasses === null;
+  const mine = onlyClasses ?? [];
+  const like = `%${f.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const cls = f.classId ?? 0;
+  const [counts] = await sql<{ all: number; noParent: number; noClass: number }[]>`
+    select count(*)::int as all,
+      count(*) filter (where not exists (select 1 from parent_students ps where ps.student_id = s.id))::int as "noParent",
+      count(*) filter (where s.class_id is null)::int as "noClass"
+    from students s where s.school_id = ${schoolId} and (${everyClass} or s.class_id = any(${mine}::int[]))`;
+  const [row] = await sql<{ total: number; list: StudentRow[] | null }[]>`
+    with m as (
+      select s.* from students s
+      where s.school_id = ${schoolId}
+        and (${everyClass} or s.class_id = any(${mine}::int[]))
+        and (${f.q} = '' or s.name ilike ${like} or s.registration_number ilike ${like})
+        and (${cls} = 0 or s.class_id = ${cls})
+        and (${f.show} <> 'no-parent' or not exists (select 1 from parent_students ps where ps.student_id = s.id))
+        and (${f.show} <> 'no-class' or s.class_id is null)
+    )
+    select (select count(*) from m)::int as total,
+      (select json_agg(x.j order by x.name, x.id) from (
+         select s.id, s.name, ${studentJson()}::jsonb || jsonb_build_object('className', c.name) as j
+         from m s left join classes c on c.id = s.class_id
+         order by s.name, s.id limit ${STUDENT_PAGE_SIZE}
+       ) x) as list`;
+  return { counts: counts!, total: row!.total, students: row!.list ?? [] };
+}
+
+/** Students with no class (their class was deleted, or none was set). */
+export async function studentsWithoutClass(schoolId: number): Promise<StudentDetail[]> {
+  const [row] = await sql<{ list: StudentDetail[] | null }[]>`
+    select json_agg(${studentJson()} order by s.name) as list from students s where s.school_id = ${schoolId} and s.class_id is null`;
+  return row?.list ?? [];
+}
 
 export async function listClassesDetailed(schoolId: number): Promise<ClassDetail[]> {
   return plain(await sql<ClassDetail[]>`
     select c.id, c.name,
       coalesce((select array_agg(u.name order by u.name) from teacher_classes tc
                 join users u on u.id = tc.teacher_id where tc.class_id = c.id), '{}') as teachers,
-      coalesce((select json_agg(json_build_object(
-                  'id', s.id,
-                  'name', s.name,
-                  'parents', coalesce((select array_agg(pu.name order by pu.name) from parent_students ps
-                                       join users pu on pu.id = ps.parent_id where ps.student_id = s.id), '{}')
-                ) order by s.name)
+      coalesce((select array_agg(tc.teacher_id) from teacher_classes tc where tc.class_id = c.id), '{}') as "teacherIds",
+      coalesce((select json_agg(${studentJson()} order by s.name)
                 from students s where s.class_id = c.id), '[]') as students
     from classes c
     where c.school_id = ${schoolId}
     order by c.name`);
 }
 
-export async function listStudents(schoolId: number): Promise<{ id: number; name: string; className: string | null }[]> {
+export async function listStudents(
+  schoolId: number,
+): Promise<{ id: number; name: string; registrationNumber: string; className: string | null }[]> {
   return plain(await sql`
-    select s.id, s.name, c.name as "className" from students s left join classes c on c.id = s.class_id
+    select s.id, s.name, s.registration_number as "registrationNumber", c.name as "className" from students s left join classes c on c.id = s.class_id
     where s.school_id = ${schoolId} order by s.name`);
 }
 
@@ -722,4 +793,81 @@ export async function setupProgress(schoolId: number): Promise<SetupProgress> {
       (select count(*)::int from users where school_id = ${schoolId} and role = 'PARENT') as parents,
       (select count(*)::int from posts where school_id = ${schoolId}) as posts`;
   return row;
+}
+
+// ---------- Parent engagement (admins) ----------
+
+export const ENGAGEMENT_DAYS = 30;
+/** Opening fewer than this share of the posts they could see counts as "rarely opens posts". */
+export const RARELY_OPENS = 0.25;
+/** Below this many posts there isn't enough to judge. */
+const MIN_POSTS_TO_JUDGE = 3;
+
+export type ParentFollowUp = "never" | "inactive" | "rarely" | null;
+
+export type ParentEngagement = {
+  id: number;
+  name: string;
+  email: string;
+  children: { name: string; className: string | null }[];
+  classIds: number[];
+  lastSeenAt: string | null;
+  /** Posts they could see in the last 30 days, and how many of those they opened (in the app or from an email). */
+  recentPosts: number;
+  opened: number;
+  notify: "all" | "important" | "none";
+  /** An unused, unexpired set-your-password link exists. */
+  invitePending: boolean;
+  lastInviteAt: string | null;
+  followUp: ParentFollowUp;
+};
+
+/** Every parent in the school, with when they were last here and how many recent posts they opened. */
+export async function parentEngagement(schoolId: number): Promise<ParentEngagement[]> {
+  const rows = await sql<{
+    id: number; name: string; email: string; last_seen_at: Date | null; notify: ParentEngagement["notify"];
+    children: { name: string; className: string | null; classId: number | null }[] | null;
+    recent_posts: number; opened: number; invite_pending: boolean; last_invite_at: Date | null;
+  }[]>`
+    with parents as (select id, name, email, last_seen_at, notify from users where school_id = ${schoolId} and role = 'PARENT'),
+    recent as (
+      select id, class_id from posts
+      where school_id = ${schoolId} and created_at <= now() and created_at > now() - make_interval(days => ${ENGAGEMENT_DAYS})
+    )
+    select par.id, par.name, par.email, par.last_seen_at, par.notify,
+      (select json_agg(json_build_object('name', s.name, 'className', c.name, 'classId', s.class_id) order by s.name)
+         from parent_students ps join students s on s.id = ps.student_id left join classes c on c.id = s.class_id
+         where ps.parent_id = par.id) as children,
+      (select count(*)::int from recent r
+         where r.class_id is null or r.class_id in (
+           select s.class_id from parent_students ps join students s on s.id = ps.student_id where ps.parent_id = par.id)) as recent_posts,
+      (select count(*)::int from recent r join post_reads pr on pr.post_id = r.id and pr.user_id = par.id
+         where r.class_id is null or r.class_id in (
+           select s.class_id from parent_students ps join students s on s.id = ps.student_id where ps.parent_id = par.id)) as opened,
+      exists (select 1 from password_tokens t where t.user_id = par.id and t.purpose = 'invite'
+              and t.used_at is null and t.expires_at > now()) as invite_pending,
+      (select max(created_at) from password_tokens t where t.user_id = par.id and t.purpose = 'invite') as last_invite_at
+    from parents par
+    order by par.name`;
+
+  const cutoff = Date.now() - ENGAGEMENT_DAYS * 864e5;
+  return rows.map((r) => {
+    const followUp: ParentFollowUp = !r.last_seen_at
+      ? "never"
+      : r.last_seen_at.getTime() < cutoff
+        ? "inactive"
+        : r.recent_posts >= MIN_POSTS_TO_JUDGE && r.opened / r.recent_posts < RARELY_OPENS
+          ? "rarely"
+          : null;
+    const kids = r.children ?? [];
+    return {
+      id: r.id, name: r.name, email: r.email,
+      children: kids.map(({ name, className }) => ({ name, className })),
+      classIds: [...new Set(kids.map((k) => k.classId).filter((c): c is number => c !== null))],
+      lastSeenAt: iso(r.last_seen_at),
+      recentPosts: r.recent_posts, opened: r.opened, notify: r.notify,
+      invitePending: r.invite_pending, lastInviteAt: iso(r.last_invite_at),
+      followUp,
+    };
+  });
 }

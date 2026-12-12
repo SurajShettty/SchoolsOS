@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "./db";
 import type { CurrentUser, Role } from "./auth";
+import { parseOfficeHours, type OfficeHours } from "./office-hours";
 
 export const MAX_MESSAGE_LENGTH = 2000;
 const THREAD_LIMIT = 200; // most recent messages loaded when a thread opens
@@ -20,6 +21,8 @@ export type ConversationDetail = ConversationSummary & {
   open: boolean;
   /** When the other person last read the thread; used for "Seen". */
   otherReadAt: string | null;
+  /** The teacher's office hours, when the other person is a teacher who set them. */
+  otherOfficeHours: OfficeHours | null;
 };
 
 /** Is this teacher teaching this student, and is this parent linked to them? */
@@ -53,6 +56,7 @@ type SummaryRow = {
   unread: number;
   open: boolean;
   other_read_at: Date | null;
+  other_office_hours: unknown;
 };
 
 /** Conversations for a user (or one of them), newest activity first. */
@@ -63,7 +67,7 @@ async function conversationRows(user: CurrentUser, onlyId?: number) {
   const theirRead = user.role === "TEACHER" ? sql`c.parent_read_at` : sql`c.teacher_read_at`;
   return sql<SummaryRow[]>`
     select c.id,
-      o.id as other_id, o.name as other_name, o.role as other_role, o.title as other_title,
+      o.id as other_id, o.name as other_name, o.role as other_role, o.title as other_title, o.office_hours as other_office_hours,
       s.id as student_id, s.name as student_name, cl.name as class_name,
       lm.body as last_body, lm.sender_id as last_sender, lm.created_at as last_at,
       (select count(*)::int from messages m
@@ -95,6 +99,7 @@ function toSummary(r: SummaryRow): ConversationDetail {
     unread: r.unread,
     open: r.open,
     otherReadAt: r.other_read_at?.toISOString() ?? null,
+    otherOfficeHours: r.other_role === "TEACHER" ? parseOfficeHours(r.other_office_hours) : null,
   };
 }
 

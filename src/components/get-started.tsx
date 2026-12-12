@@ -8,7 +8,7 @@ type Step = { title: string; hint: string; done: boolean; href?: string; action?
 export function GetStarted({ progress: p, schoolName, welcome }: { progress: SetupProgress; schoolName: string; welcome: boolean }) {
   const steps: Step[] = [
     { title: "Add your classes", hint: "Parents see posts for their children's classes.", done: p.classes > 0, href: "/admin/classes", action: "Add classes" },
-    { title: "Add students to their classes", hint: "Then you can link each student to their parents.", done: p.students > 0, href: "/admin/classes", action: "Add students" },
+    { title: "Add students to their classes", hint: "Then you can link each student to their parents.", done: p.students > 0, href: "/admin/students", action: "Add students" },
     {
       title: "Invite teachers and parents",
       hint: "Each person gets an email to set their password.",

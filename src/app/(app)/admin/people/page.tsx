@@ -7,7 +7,8 @@ import { RoleBadge } from "@/components/badges";
 import { AddPersonForm } from "@/components/admin/add-person-form";
 import { ConfirmDelete } from "@/components/admin/confirm-button";
 import { PasswordLinkButton } from "@/components/admin/password-link-button";
-import { Upload, UserPlus } from "lucide-react";
+import { EditPersonButton } from "@/components/admin/edit-dialogs";
+import { Activity, Upload, UserPlus } from "lucide-react";
 import { ScrollRow } from "@/components/scroll-row";
 
 const FILTERS: { label: string; role?: Role }[] = [
@@ -27,6 +28,8 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
     listStudents(admin.schoolId),
   ]);
   const people = role ? everyone.filter((p) => p.role === role) : everyone;
+  const classOptions = classes.map((c) => ({ id: c.id, name: c.name }));
+  const studentOptions = students.map((s) => ({ id: s.id, name: s.name, hint: [s.className, `#${s.registrationNumber}`].filter(Boolean).join(" · ") }));
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:py-10">
@@ -36,6 +39,9 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
           <p className="mt-1 text-sm text-slate-500">Create logins for teachers and parents, and control what they can see.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link href="/admin/engagement" className="btn bg-white text-slate-700 ring-1 ring-slate-200 hover:ring-slate-300">
+            <Activity className="h-4 w-4" /> Parent engagement
+          </Link>
           <Link href="/admin/import" className="btn bg-white text-slate-700 ring-1 ring-slate-200 hover:ring-slate-300">
             <Upload className="h-4 w-4" /> Import from CSV
           </Link>
@@ -97,6 +103,7 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
                     </div>
                   )}
                 </div>
+                <EditPersonButton person={p} classes={classOptions} students={studentOptions} />
                 {p.id !== admin.id && <PasswordLinkButton userId={p.id} name={p.name} />}
                 {p.id !== admin.id && (
                   <ConfirmDelete

@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { POLL_MAX_OPTIONS, POLL_OPTION_MAX } from "./poll-meta";
+import { parseOfficeHours } from "./office-hours";
+import { regNoProblem, tidyRegNo } from "./student-meta";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { cookies } from "next/headers";
@@ -9,6 +11,7 @@ import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { sql, uploadImage, deleteImages } from "./db";
 import { createSession, destroySession, getCurrentUser, requireUser, SESSION_COOKIE, type Role } from "./auth";
+import { tryPlatformSignIn } from "./platform-auth";
 import {
   canSeeConsent, canSeePost, consentDetails, postableClasses, postReceipts, reactionsFor, rsvpDetails, visibleClassIds,
   type Reactor,
@@ -28,6 +31,13 @@ export type FormState = { error?: string; ok?: boolean; at?: number; invited?: b
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
 
+/** A registration number as typed: "" means assign the next one. Returns an error message when it isn't usable. */
+function readRegNo(fd: FormData): { value: string } | { error: string } {
+  const value = tidyRegNo(str(fd, "registrationNumber"));
+  const error = regNoProblem(value);
+  return error ? { error } : { value };
+}
+
 /** Postgres unique-constraint violation. */
 const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === "23505";
 
@@ -40,11 +50,21 @@ export async function login(_: FormState, fd: FormData): Promise<FormState> {
 
   const [user] = await sql<{ id: number; password_hash: string }[]>`
     select id, password_hash from users where lower(email) = ${email}`;
-  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
-    return { error: "That email and password don't match an account." };
+  if (user && (await bcrypt.compare(password, user.password_hash))) {
+    await createSession(user.id);
+    redirect(safeNext(str(fd, "next")));
   }
-  await createSession(user.id);
-  redirect(safeNext(str(fd, "next")));
+
+  // The team that runs SchoolsOS signs in here too, and goes to the all-schools dashboard.
+  const platform = await tryPlatformSignIn(email, password);
+  if (platform === "ok") {
+    const next = str(fd, "next");
+    redirect(next === "/platform" || next.startsWith("/platform/") ? safeNext(next) : "/platform");
+  }
+  if (platform && typeof platform === "object") {
+    return { error: `Too many wrong passwords. Try again in ${platform.lockedMinutes} minute${platform.lockedMinutes === 1 ? "" : "s"}.` };
+  }
+  return { error: "That email and password don't match an account." };
 }
 
 /**
@@ -192,6 +212,24 @@ export async function updateNotifications(_: FormState, fd: FormData): Promise<F
   if (!["all", "important", "none"].includes(notify)) return { error: "Pick one of the options." };
   await sql`update users set notify = ${notify} where id = ${user.id}`;
   revalidatePath("/settings");
+  return { ok: true, at: Date.now() };
+}
+
+/** Teachers: set office hours for messages, or turn them off. */
+export async function updateOfficeHours(_: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser(["TEACHER"]);
+  if (fd.get("enabled") !== "on") {
+    await sql`update users set office_hours = null where id = ${user.id}`;
+  } else {
+    const start = str(fd, "start");
+    const end = str(fd, "end");
+    const hours = parseOfficeHours({ days: fd.getAll("day").map(Number), start, end });
+    if (!fd.getAll("day").length) return { error: "Pick at least one day." };
+    if (!hours) return { error: "The end time has to be after the start time." };
+    await sql`update users set office_hours = ${sql.json(hours)} where id = ${user.id}`;
+  }
+  revalidatePath("/settings");
+  revalidatePath("/messages", "layout");
   return { ok: true, at: Date.now() };
 }
 
@@ -709,7 +747,26 @@ export async function sendPasswordLink(userId: number): Promise<FormState> {
   const messages = await buildInvites([userId], admin.name, await appUrl());
   after(() => sendEmails(messages));
   revalidatePath("/admin/people");
+  revalidatePath("/admin/engagement");
   return { ok: true, at: Date.now() };
+}
+
+/**
+ * Admin: email a fresh set-your-password link to every parent who has never signed in,
+ * skipping anyone invited in the last 24 hours. Returns how many were sent.
+ */
+export async function resendParentInvites(): Promise<FormState & { sent?: number }> {
+  const admin = await requireUser(["ADMIN"]);
+  const rows = await sql<{ id: number }[]>`
+    select u.id from users u
+    where u.school_id = ${admin.schoolId} and u.role = 'PARENT' and u.last_seen_at is null
+      and not exists (select 1 from password_tokens t where t.user_id = u.id and t.purpose = 'invite'
+                      and t.created_at > now() - interval '24 hours')`;
+  if (!rows.length) return { error: "Everyone who hasn't signed in was invited in the last 24 hours." };
+  const messages = await buildInvites(rows.map((r) => r.id), admin.name, await appUrl());
+  after(() => sendEmails(messages));
+  revalidatePath("/admin/engagement");
+  return { ok: true, at: Date.now(), sent: rows.length };
 }
 
 const ids = (fd: FormData, key: string) =>
@@ -768,6 +825,49 @@ export async function createPerson(_: FormState, fd: FormData): Promise<FormStat
   return { ok: true, at: Date.now(), invited: invite };
 }
 
+/**
+ * Admin: change someone's name, email and title, and what they're linked to:
+ * the classes a teacher teaches, or a parent's children. Their role stays the same.
+ */
+export async function updatePerson(userId: number, _: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireUser(["ADMIN"]);
+  const [person] = await sql<{ id: number; role: Role }[]>`select id, role from users where id = ${userId} and school_id = ${admin.schoolId}`;
+  if (!person) return { error: "This person is no longer in the school." };
+  const name = str(fd, "name");
+  const email = str(fd, "email").toLowerCase();
+  const title = person.role === "PARENT" ? null : str(fd, "title") || null;
+  if (!name) return { error: "Enter a name." };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "Enter a valid email address." };
+  if (title && title.length > 80) return { error: "Keep the title under 80 characters." };
+
+  try {
+    await sql.begin(async (tx) => {
+      await tx`update users set name = ${name}, email = ${email}, title = ${title} where id = ${userId}`;
+      if (person.role === "TEACHER") {
+        const classIds = ids(fd, "classIds");
+        await tx`delete from teacher_classes where teacher_id = ${userId} and not (class_id = any(${classIds}::int[]))`;
+        await tx`
+          insert into teacher_classes (teacher_id, class_id)
+          select ${userId}, id from classes where id = any(${classIds}::int[]) and school_id = ${admin.schoolId}
+          on conflict do nothing`;
+      }
+      if (person.role === "PARENT") {
+        const studentIds = ids(fd, "studentIds");
+        await tx`delete from parent_students where parent_id = ${userId} and not (student_id = any(${studentIds}::int[]))`;
+        await tx`
+          insert into parent_students (parent_id, student_id)
+          select ${userId}, id from students where id = any(${studentIds}::int[]) and school_id = ${admin.schoolId}
+          on conflict do nothing`;
+      }
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) return { error: "Someone else already uses that email." };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now() };
+}
+
 export async function deletePerson(userId: number) {
   const admin = await requireUser(["ADMIN"]);
   if (userId === admin.id) throw new Error("You can't remove your own account.");
@@ -795,6 +895,33 @@ export async function createClass(_: FormState, fd: FormData): Promise<FormState
   return { ok: true, at: Date.now() };
 }
 
+/** Admin: rename a class and choose who teaches it. */
+export async function updateClass(classId: number, _: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireUser(["ADMIN"]);
+  const name = str(fd, "name");
+  if (!name) return { error: "Enter a class name." };
+  if (name.length > 60) return { error: "Keep the name under 60 characters." };
+  const teacherIds = ids(fd, "teacherIds");
+  try {
+    const done = await sql.begin(async (tx) => {
+      const updated = await tx`update classes set name = ${name} where id = ${classId} and school_id = ${admin.schoolId} returning id`;
+      if (!updated.length) return false;
+      await tx`delete from teacher_classes where class_id = ${classId} and not (teacher_id = any(${teacherIds}::int[]))`;
+      await tx`
+        insert into teacher_classes (teacher_id, class_id)
+        select id, ${classId} from users where id = any(${teacherIds}::int[]) and school_id = ${admin.schoolId} and role = 'TEACHER'
+        on conflict do nothing`;
+      return true;
+    });
+    if (!done) return { error: "This class no longer exists." };
+  } catch (e) {
+    if (isUniqueViolation(e)) return { error: "Another class already has that name." };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now() };
+}
+
 export async function deleteClass(classId: number) {
   const admin = await requireUser(["ADMIN"]);
   const photos = await sql<{ image: string }[]>`
@@ -809,9 +936,53 @@ export async function createStudent(_: FormState, fd: FormData): Promise<FormSta
   const name = str(fd, "name");
   const classId = Number(str(fd, "classId"));
   if (!name) return { error: "Enter the student's name." };
+  if (name.length > 80) return { error: "Keep the name under 80 characters." };
+  const reg = readRegNo(fd);
+  if ("error" in reg) return { error: reg.error };
   const [cls] = await sql`select id from classes where id = ${classId} and school_id = ${admin.schoolId}`;
   if (!cls) return { error: "Choose a class." };
-  await sql`insert into students (school_id, class_id, name) values (${admin.schoolId}, ${classId}, ${name})`;
+  try {
+    // A blank registration number is filled in by the database with the school's next number.
+    await sql`insert into students (school_id, class_id, name, registration_number)
+      values (${admin.schoolId}, ${classId}, ${name}, ${reg.value || null})`;
+  } catch (e) {
+    if (isUniqueViolation(e)) return { error: `Another student already has registration number ${reg.value}.` };
+    throw e;
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, at: Date.now() };
+}
+
+/** Admin: rename a student, move them to another class, and choose their parents. */
+export async function updateStudent(studentId: number, _: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireUser(["ADMIN"]);
+  const name = str(fd, "name");
+  const classId = Number(str(fd, "classId"));
+  if (!name) return { error: "Enter the student's name." };
+  if (name.length > 80) return { error: "Keep the name under 80 characters." };
+  const reg = readRegNo(fd);
+  if ("error" in reg) return { error: reg.error };
+  if (!reg.value) return { error: "Enter the registration number." };
+  const [cls] = await sql`select id from classes where id = ${classId} and school_id = ${admin.schoolId}`;
+  if (!cls) return { error: "Choose a class." };
+  const parentIds = ids(fd, "parentIds");
+  const done = await sql.begin(async (tx) => {
+    const updated = await tx`
+      update students set name = ${name}, class_id = ${classId}, registration_number = ${reg.value}
+      where id = ${studentId} and school_id = ${admin.schoolId} returning id`;
+    if (!updated.length) return false;
+    await tx`delete from parent_students where student_id = ${studentId} and not (parent_id = any(${parentIds}::int[]))`;
+    await tx`
+      insert into parent_students (parent_id, student_id)
+      select id, ${studentId} from users where id = any(${parentIds}::int[]) and school_id = ${admin.schoolId} and role = 'PARENT'
+      on conflict do nothing`;
+    return true;
+  }).catch((e) => {
+    if (isUniqueViolation(e)) return "taken" as const;
+    throw e;
+  });
+  if (done === "taken") return { error: `Another student already has registration number ${reg.value}.` };
+  if (!done) return { error: "This student is no longer in the school." };
   revalidatePath("/", "layout");
   return { ok: true, at: Date.now() };
 }

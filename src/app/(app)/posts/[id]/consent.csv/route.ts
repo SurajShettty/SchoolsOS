@@ -26,9 +26,10 @@ export async function GET(_req: Request, ctx: RouteContext<"/posts/[id]/consent.
     new Date(iso).toLocaleString("en-GB", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   const rows = [
-    ["Student", "Class", "Answer", "Answered by", "Answered at", "Parents"],
+    ["Student", "Reg. no.", "Class", "Answer", "Answered by", "Answered at", "Parents"],
     ...details.students.map((s) => [
       s.name,
+      s.registrationNumber,
       s.className ?? "",
       s.answer === "yes" ? "Yes" : s.answer === "no" ? "No" : s.parents.length ? "No answer" : "No answer (no parent account)",
       s.answeredBy ?? "",

@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
-import { Bell, CheckCircle2, KeyRound, Loader2, School } from "lucide-react";
-import { changePassword, updateNotifications, updateSchool, type FormState } from "@/lib/actions";
+import { useActionState, useEffect, useRef, useState } from "react";
+import { Bell, CheckCircle2, Clock, KeyRound, Loader2, School } from "lucide-react";
+import { changePassword, updateNotifications, updateOfficeHours, updateSchool, type FormState } from "@/lib/actions";
+import { DEFAULT_OFFICE_HOURS, hoursLabel, parseOfficeHours, WEEKDAYS, type OfficeHours } from "@/lib/office-hours";
 import { keepValues } from "@/lib/keep-values";
 
 const OPTIONS = [
@@ -137,6 +138,81 @@ export function SchoolForm({
         <p className="mt-1 text-xs text-slate-500">Decides what &quot;today&quot; means for absence reports.</p>
       </div>
       <div className="flex items-center gap-4">
+        <button type="submit" disabled={pending} className="btn-primary">
+          {pending && <Loader2 className="h-4 w-4 animate-spin" />}
+          Save
+        </button>
+        <Saved state={state} pending={pending} text="Saved" />
+      </div>
+    </form>
+  );
+}
+
+/** Teachers: when parents can expect replies to messages. */
+export function OfficeHoursForm({ current, timeZone }: { current: OfficeHours | null; timeZone: string }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(updateOfficeHours, {});
+  const [enabled, setEnabled] = useState(!!current);
+  const [days, setDays] = useState<number[]>((current ?? DEFAULT_OFFICE_HOURS).days);
+  const [start, setStart] = useState((current ?? DEFAULT_OFFICE_HOURS).start);
+  const [end, setEnd] = useState((current ?? DEFAULT_OFFICE_HOURS).end);
+  const preview = parseOfficeHours({ days, start, end });
+  const order = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+
+  return (
+    <form action={action} className="card p-5">
+      <div className="flex items-center gap-2">
+        <Clock className="h-4 w-4 text-brand-600" />
+        <h2 className="text-sm font-semibold text-slate-900">Office hours for messages</h2>
+      </div>
+      <p className="mt-1 text-sm text-slate-500">
+        Outside these hours, parents who open a conversation with you see when you&apos;re likely to reply, so they don&apos;t expect an instant answer.
+        Messages still arrive as usual.
+      </p>
+      <label className="mt-4 flex cursor-pointer items-center gap-2.5 text-sm font-medium text-slate-800">
+        <input type="checkbox" name="enabled" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="h-4 w-4 accent-brand-600" />
+        Set office hours
+      </label>
+      {enabled && (
+        <div className="mt-4 space-y-4 rounded-xl bg-slate-50 p-4">
+          <fieldset>
+            <legend className="label">Days</legend>
+            <div className="flex flex-wrap gap-1.5">
+              {order.map((d) => (
+                <label
+                  key={d}
+                  className="cursor-pointer rounded-full bg-white px-3 py-1.5 text-sm font-medium text-slate-700 ring-1 ring-slate-200 transition has-[:checked]:bg-brand-600 has-[:checked]:text-white has-[:checked]:ring-brand-600 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-500"
+                >
+                  <input
+                    type="checkbox"
+                    name="day"
+                    value={d}
+                    checked={days.includes(d)}
+                    onChange={(e) => setDays((ds) => (e.target.checked ? [...ds, d] : ds.filter((x) => x !== d)))}
+                    className="sr-only"
+                    aria-label={WEEKDAYS[d]}
+                  />
+                  {WEEKDAYS[d].slice(0, 3)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <div className="flex flex-wrap gap-3">
+            <div>
+              <label htmlFor="oh-start" className="label">From</label>
+              <input id="oh-start" name="start" type="time" required value={start} onChange={(e) => setStart(e.target.value)} className="input bg-white" />
+            </div>
+            <div>
+              <label htmlFor="oh-end" className="label">To</label>
+              <input id="oh-end" name="end" type="time" required value={end} onChange={(e) => setEnd(e.target.value)} className="input bg-white" />
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">
+            {preview ? <>Parents will see <strong className="font-medium text-slate-700">{hoursLabel(preview)}</strong>. </> : null}
+            Times are in the school&apos;s time zone ({timeZone.replace(/_/g, " ")}).
+          </p>
+        </div>
+      )}
+      <div className="mt-4 flex items-center gap-4">
         <button type="submit" disabled={pending} className="btn-primary">
           {pending && <Loader2 className="h-4 w-4 animate-spin" />}
           Save

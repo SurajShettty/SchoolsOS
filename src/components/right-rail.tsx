@@ -168,7 +168,7 @@ async function StatsCard({ schoolId }: { schoolId: number }) {
   const items = [
     { label: "Teachers", value: s.teachers, href: "/admin/people" },
     { label: "Parents", value: s.parents, href: "/admin/people" },
-    { label: "Students", value: s.students, href: "/admin/classes" },
+    { label: "Students", value: s.students, href: "/admin/students" },
     { label: "Classes", value: s.classes, href: "/admin/classes" },
   ];
   return (
