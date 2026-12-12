@@ -6,7 +6,7 @@ import { Avatar } from "@/components/avatar";
 import { RoleBadge } from "@/components/badges";
 import { AddPersonForm } from "@/components/admin/add-person-form";
 import { ConfirmDelete } from "@/components/admin/confirm-button";
-import { PasswordLinkButton } from "@/components/admin/password-link-button";
+import { ResetPasswordButton } from "@/components/admin/reset-password-button";
 import { EditPersonButton } from "@/components/admin/edit-dialogs";
 import { Activity, Upload, UserPlus } from "lucide-react";
 import { ScrollRow } from "@/components/scroll-row";
@@ -104,7 +104,7 @@ export default async function PeoplePage({ searchParams }: PageProps<"/admin/peo
                   )}
                 </div>
                 <EditPersonButton person={p} classes={classOptions} students={studentOptions} />
-                {p.id !== admin.id && <PasswordLinkButton userId={p.id} name={p.name} />}
+                {p.id !== admin.id && <ResetPasswordButton person={{ id: p.id, name: p.name, email: p.email, neverSignedIn: p.neverSignedIn }} />}
                 {p.id !== admin.id && (
                   <ConfirmDelete
                     action={deletePerson.bind(null, p.id)}

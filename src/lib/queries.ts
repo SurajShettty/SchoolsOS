@@ -565,6 +565,7 @@ export type PersonView = {
   studentIds: number[];
   invitePending: boolean;
   mustChangePassword: boolean;
+  neverSignedIn: boolean;
 };
 
 export async function listPeople(schoolId: number): Promise<PersonView[]> {
@@ -581,7 +582,8 @@ export async function listPeople(schoolId: number): Promise<PersonView[]> {
       coalesce((select array_agg(ps.student_id) from parent_students ps where ps.parent_id = u.id), '{}') as "studentIds",
       exists (select 1 from password_tokens t where t.user_id = u.id and t.purpose = 'invite'
               and t.used_at is null and t.expires_at > now()) as "invitePending",
-      u.must_change_password as "mustChangePassword"
+      u.must_change_password as "mustChangePassword",
+      u.last_seen_at is null as "neverSignedIn"
     from users u
     where u.school_id = ${schoolId}
     order by u.role, u.name`);

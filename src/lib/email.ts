@@ -142,6 +142,24 @@ export function resetEmail(p: { to: string; name: string; schoolName: string; li
   };
 }
 
+/** A reset link an admin sent (the person didn't ask for it themselves). */
+export function adminResetEmail(p: { to: string; name: string; schoolName: string; link: string; sentBy: string; hours: number; schoolId: number }): EmailMessage {
+  return {
+    to: p.to,
+    kind: "reset",
+    schoolId: p.schoolId,
+    subject: `Choose a new password for ${p.schoolName}`,
+    text: `Hi ${p.name},\n\n${p.sentBy} at ${p.schoolName} sent you a link to choose a new password for SchoolsOS. Open it within ${p.hours} hours:\n${p.link}\n\nYour old password keeps working until you choose a new one.`,
+    html: layout({
+      schoolName: p.schoolName,
+      heading: "Choose a new password",
+      bodyHtml: `<p>Hi ${esc(p.name)},</p><p>${esc(p.sentBy)} at ${esc(p.schoolName)} sent you a link to choose a new password for SchoolsOS.</p>`,
+      button: { label: "Choose a new password", url: p.link },
+      footer: `This link works for ${p.hours} hours and can be used once. Your old password keeps working until you choose a new one.`,
+    }),
+  };
+}
+
 export type PostEmailInfo = {
   id: number;
   type: "UPDATE" | "ANNOUNCEMENT" | "EVENT" | "PERMISSION" | "POLL";

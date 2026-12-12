@@ -17,7 +17,7 @@ import {
   type Reactor,
   type ConsentAnswer, type ConsentDetails, type PostType, type ReceiptView, type RsvpDetails, type RsvpStatus,
 } from "./queries";
-import { appUrl, postEmail, resetEmail, sendEmails, type PostEmailInfo } from "./email";
+import { adminResetEmail, appUrl, postEmail, resetEmail, sendEmails, type PostEmailInfo } from "./email";
 import { postPush, sendPush } from "./push";
 import { validTimeZone } from "./format";
 import { parseLocalDateTime } from "./time";
@@ -739,15 +739,58 @@ export async function remindUnread(postId: number): Promise<FormState> {
 
 // ---------- Admin: people ----------
 
-/** Admin: email someone a fresh set-your-password link (lost invite, forgotten password). */
+const ADMIN_RESET_HOURS = 24;
+
+/**
+ * Admin: email someone a link to set their password. People who have never signed in get their
+ * invite again; everyone else gets a reset link (24 hours). Their current password keeps working
+ * until they use it.
+ */
 export async function sendPasswordLink(userId: number): Promise<FormState> {
   const admin = await requireUser(["ADMIN"]);
-  const [u] = await sql`select id from users where id = ${userId} and school_id = ${admin.schoolId}`;
+  const [u] = await sql<{ id: number; name: string; email: string; last_seen_at: Date | null }[]>`
+    select id, name, email, last_seen_at from users where id = ${userId} and school_id = ${admin.schoolId}`;
   if (!u) return { error: "Person not found." };
-  const messages = await buildInvites([userId], admin.name, await appUrl());
+  const base = await appUrl();
+  const messages = u.last_seen_at
+    ? [
+        adminResetEmail({
+          to: u.email, name: u.name, schoolName: admin.schoolName, schoolId: admin.schoolId, sentBy: admin.name, hours: ADMIN_RESET_HOURS,
+          link: `${base}/reset-password?token=${await createPasswordToken(u.id, "reset", ADMIN_RESET_HOURS)}`,
+        }),
+      ]
+    : await buildInvites([userId], admin.name, base);
   after(() => sendEmails(messages));
   revalidatePath("/admin/people");
   revalidatePath("/admin/engagement");
+  return { ok: true, at: Date.now() };
+}
+
+/**
+ * Admin: give someone a temporary password (for a parent who can't get at their email).
+ * They must choose their own the next time they sign in, and are signed out everywhere now.
+ * Not for yourself: change your own password in Settings.
+ */
+export async function setTemporaryPassword(userId: number, _: FormState, fd: FormData): Promise<FormState> {
+  const admin = await requireUser(["ADMIN"]);
+  if (userId === admin.id) return { error: "Change your own password under Settings." };
+  const password = String(fd.get("password") ?? "");
+  if (password.length < MIN_PASSWORD) return { error: `Use at least ${MIN_PASSWORD} characters.` };
+  if (password.length > 200) return { error: "Keep it under 200 characters." };
+  if (password.trim() !== password) return { error: "Remove the spaces at the start or end." };
+  const hash = await bcrypt.hash(password, 10);
+  const done = await sql.begin(async (tx) => {
+    const rows = await tx`
+      update users set password_hash = ${hash}, must_change_password = true
+      where id = ${userId} and school_id = ${admin.schoolId} returning id`;
+    if (!rows.length) return false;
+    await tx`delete from sessions where user_id = ${userId}`;
+    // Links emailed earlier would let someone skip choosing a new password; stop them working.
+    await tx`delete from password_tokens where user_id = ${userId} and used_at is null`;
+    return true;
+  });
+  if (!done) return { error: "Person not found." };
+  revalidatePath("/admin/people");
   return { ok: true, at: Date.now() };
 }
 

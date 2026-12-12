@@ -7,10 +7,13 @@ export type TokenPurpose = "invite" | "reset";
 const TTL_HOURS: Record<TokenPurpose, number> = { invite: 24 * 7, reset: 1 };
 const hash = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
 
-/** Create a one-time password link token. Earlier unused tokens of the same kind stop working. */
-export async function createPasswordToken(userId: number, purpose: TokenPurpose): Promise<string> {
+/**
+ * Create a one-time password link token. Earlier unused tokens of the same kind stop working.
+ * `hours` overrides how long it works (an admin's reset link lasts longer than a self-service one).
+ */
+export async function createPasswordToken(userId: number, purpose: TokenPurpose, hours = TTL_HOURS[purpose]): Promise<string> {
   const token = crypto.randomBytes(32).toString("base64url");
-  const expires = new Date(Date.now() + TTL_HOURS[purpose] * 3600_000);
+  const expires = new Date(Date.now() + hours * 3600_000);
   await sql.begin(async (tx) => {
     await tx`delete from password_tokens where user_id = ${userId} and purpose = ${purpose} and used_at is null`;
     await tx`insert into password_tokens (token_hash, user_id, purpose, expires_at)
