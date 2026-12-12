@@ -169,7 +169,7 @@ function ChoiceButton({
   onClick: () => void;
   children: React.ReactNode;
 }) {
-  const on = tone === "yes" ? "bg-emerald-600 text-white ring-emerald-600" : "bg-rose-600 text-white ring-rose-600";
+  const on = tone === "yes" ? "bg-[#047857] text-white ring-[#047857]" : "bg-rose-600 text-white ring-rose-600";
   return (
     <button
       type="button"

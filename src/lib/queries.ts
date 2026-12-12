@@ -61,6 +61,8 @@ export type PostView = {
   body: string;
   image: string | null;
   eventAt: string | null;
+  /** Optional end; without it calendars show an hour. */
+  eventEndAt: string | null;
   eventLocation: string | null;
   pinned: boolean;
   createdAt: string;
@@ -84,7 +86,7 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
 const plain = <T,>(rows: readonly T[]): T[] => Array.from(rows);
 
 /** Class ids whose posts this user can see; null means every class (admins). */
-export async function visibleClassIds(user: CurrentUser): Promise<number[] | null> {
+export async function visibleClassIds(user: Pick<CurrentUser, "id" | "role">): Promise<number[] | null> {
   if (user.role === "ADMIN") return null;
   const rows =
     user.role === "TEACHER"
@@ -100,7 +102,7 @@ export async function visibleClassIds(user: CurrentUser): Promise<number[] | nul
  * SQL condition restricting `p` (posts) to what this user may see.
  * Synchronous on purpose: returning a query fragment from an async function would run it.
  */
-function visibility(user: CurrentUser, ids: number[] | null) {
+export function visibility(user: Pick<CurrentUser, "schoolId">, ids: number[] | null) {
   // created_at is the publish time: scheduled posts stay hidden until then.
   return ids === null
     ? sql`p.school_id = ${user.schoolId} and p.created_at <= now()`
@@ -132,6 +134,7 @@ type PostRow = {
   body: string;
   image: string | null;
   event_at: Date | null;
+  event_end_at: Date | null;
   event_location: string | null;
   pinned: boolean;
   created_at: Date;
@@ -160,7 +163,7 @@ export async function getFeed(
 ): Promise<PostView[]> {
   const classIds = await visibleClassIds(user);
   const rows = await sql<PostRow[]>`
-    select p.id, p.type, p.title, p.body, p.image, p.event_at, p.event_location, p.pinned, p.created_at, p.edited_at,
+    select p.id, p.type, p.title, p.body, p.image, p.event_at, p.event_end_at, p.event_location, p.pinned, p.created_at, p.edited_at,
            p.respond_by, p.needs_consent, p.time_zone, p.poll_multi, p.poll_closes_at,
            p.author_id, u.name as author_name, u.role as author_role, u.title as author_title,
            p.class_id, c.name as class_name,
@@ -194,6 +197,7 @@ export async function getFeed(
     body: r.body,
     image: r.image,
     eventAt: iso(r.event_at),
+    eventEndAt: iso(r.event_end_at),
     eventLocation: r.event_location || null,
     pinned: r.pinned,
     createdAt: r.created_at.toISOString(),
@@ -451,6 +455,7 @@ export type ScheduledPost = {
   author: { id: number; name: string };
   /** For the edit dialog. */
   eventAt: string | null;
+  eventEndAt: string | null;
   eventLocation: string | null;
   respondBy: string | null;
   needsConsent: boolean;
@@ -462,10 +467,10 @@ export async function scheduledPosts(user: CurrentUser): Promise<ScheduledPost[]
   const rows = await sql<
     { id: number; type: PostType; title: string | null; body: string; image: string | null; created_at: Date;
       time_zone: string | null; class_name: string | null; author_id: number; author_name: string;
-      event_at: Date | null; event_location: string | null; respond_by: Date | null; needs_consent: boolean }[]
+      event_at: Date | null; event_end_at: Date | null; event_location: string | null; respond_by: Date | null; needs_consent: boolean }[]
   >`
     select p.id, p.type, p.title, p.body, p.image, p.created_at, p.time_zone, c.name as class_name,
-           p.author_id, u.name as author_name, p.event_at, p.event_location, p.respond_by, p.needs_consent
+           p.author_id, u.name as author_name, p.event_at, p.event_end_at, p.event_location, p.respond_by, p.needs_consent
     from posts p join users u on u.id = p.author_id left join classes c on c.id = p.class_id
     where p.school_id = ${user.schoolId} and p.created_at > now()
       ${user.role === "ADMIN" ? sql`` : sql`and p.author_id = ${user.id}`}
@@ -481,6 +486,7 @@ export async function scheduledPosts(user: CurrentUser): Promise<ScheduledPost[]
     className: r.class_name,
     author: { id: r.author_id, name: r.author_name },
     eventAt: iso(r.event_at),
+    eventEndAt: iso(r.event_end_at),
     eventLocation: r.event_location || null,
     respondBy: iso(r.respond_by),
     needsConsent: r.needs_consent,
@@ -510,34 +516,36 @@ async function commentsFor(postIds: number[]): Promise<Map<number, CommentView[]
   return map;
 }
 
-export type EventView = { id: number; title: string; eventAt: string; location: string | null; className: string | null; timeZone: string | null };
+export type EventView = { id: number; title: string; eventAt: string; eventEndAt: string | null; location: string | null; className: string | null; timeZone: string | null };
 
 export async function upcomingEvents(user: CurrentUser, limit = 5): Promise<EventView[]> {
   const rows = await sql<
-    { id: number; title: string | null; body: string; event_at: Date; event_location: string | null; class_name: string | null; time_zone: string | null }[]
+    { id: number; title: string | null; body: string; event_at: Date; event_end_at: Date | null; event_location: string | null; class_name: string | null; time_zone: string | null }[]
   >`
-    select p.id, p.title, p.body, p.event_at, p.event_location, c.name as class_name, p.time_zone
+    select p.id, p.title, p.body, p.event_at, p.event_end_at, p.event_location, c.name as class_name, p.time_zone
     from posts p left join classes c on c.id = p.class_id
-    where ${visibility(user, await visibleClassIds(user))} and p.type = 'EVENT' and p.event_at >= now()
+    where ${visibility(user, await visibleClassIds(user))} and p.type = 'EVENT' and coalesce(p.event_end_at, p.event_at) >= now()
     order by p.event_at asc limit ${limit}`;
   return rows.map((r) => ({
     id: r.id,
     title: r.title || r.body.slice(0, 60),
     eventAt: r.event_at.toISOString(),
+    eventEndAt: r.event_end_at?.toISOString() ?? null,
     location: r.event_location || null,
     className: r.class_name,
     timeZone: r.time_zone,
   }));
 }
 
-/** Visible events split into upcoming (soonest first) and past (latest first). */
+/** Visible events split into upcoming (soonest first; still on counts as upcoming) and past (latest first). */
 export async function eventTimeline(user: CurrentUser): Promise<{ upcoming: PostView[]; past: PostView[] }> {
   const now = Date.now();
   const events = (await getFeed(user, { type: "EVENT" })).filter((e) => e.eventAt);
   const t = (e: PostView) => Date.parse(e.eventAt!);
+  const over = (e: PostView) => Date.parse(e.eventEndAt ?? e.eventAt!) < now;
   return {
-    upcoming: events.filter((e) => t(e) >= now).sort((a, b) => t(a) - t(b)),
-    past: events.filter((e) => t(e) < now).sort((a, b) => t(b) - t(a)),
+    upcoming: events.filter((e) => !over(e)).sort((a, b) => t(a) - t(b)),
+    past: events.filter(over).sort((a, b) => t(b) - t(a)),
   };
 }
 

@@ -20,6 +20,8 @@ export function proxy(request: NextRequest) {
   if (PUBLIC.includes(pathname) || request.cookies.has("sos_session")) return NextResponse.next();
   // Machine endpoints check their own secret.
   if (pathname.startsWith("/api/cron/")) return NextResponse.next();
+  // Calendar apps subscribe without signing in; the token in the address is the key.
+  if (pathname.startsWith("/calendar/")) return NextResponse.next();
   const url = new URL("/login", request.url);
   // Come back here after signing in (e.g. a post opened from an email).
   if (pathname !== "/") url.searchParams.set("next", pathname + search);

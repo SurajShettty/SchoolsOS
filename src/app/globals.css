@@ -1,7 +1,13 @@
 @import "tailwindcss";
 
+/* `dark:` applies when <html> has the "dark" class (set before the page paints; see src/lib/theme.ts). */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --font-sans: var(--font-inter);
+}
+/* Not inline: utilities read these variables, so dark mode can swap them. */
+@theme {
   --color-brand-50: #eef2ff;
   --color-brand-100: #e0e7ff;
   --color-brand-500: #6366f1;
@@ -11,16 +17,138 @@
 
 :root {
   color-scheme: light;
+  --page: #f5f6fa;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
 }
 
 body {
-  background: #f5f6fa;
-  color: #0f172a;
+  background: var(--page);
+  color: var(--color-slate-900);
 }
+
+/*
+ * ---------- Dark mode ----------
+ * Rather than a dark: twin on every class, dark mode swaps the palette the classes read:
+ * light greys become dark greys and dark ones light, pale tints become deep tints, and deep
+ * text colours become pale. Mid tones (400-600: buttons, icons) keep their colour.
+ */
+.dark {
+  color-scheme: dark;
+  --page: #0b1120;
+  --surface: #131c2e;
+  --surface-raised: #1a2438;
+
+  --color-slate-50: #172033;
+  --color-slate-100: #1e293d;
+  --color-slate-200: #2b374f;
+  --color-slate-300: #3d4a63;
+  --color-slate-400: #8795ac;
+  --color-slate-500: #94a3b8;
+  --color-slate-600: #b4c0d3;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #f1f5f9;
+  --color-slate-950: #f8fafc;
+
+  --color-brand-50: color-mix(in oklab, #6366f1 16%, var(--surface));
+  --color-brand-100: color-mix(in oklab, #6366f1 28%, var(--surface));
+  --color-brand-700: #a5b4fc;
+
+  --color-indigo-50: color-mix(in oklab, #6366f1 12%, var(--surface));
+  --color-indigo-100: color-mix(in oklab, #6366f1 20%, var(--surface));
+  --color-indigo-200: color-mix(in oklab, #6366f1 32%, var(--surface));
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-800: #c7d2fe;
+
+  --color-rose-50: color-mix(in oklab, #f43f5e 12%, var(--surface));
+  --color-rose-100: color-mix(in oklab, #f43f5e 20%, var(--surface));
+  --color-rose-200: color-mix(in oklab, #f43f5e 32%, var(--surface));
+  --color-rose-300: color-mix(in oklab, #f43f5e 48%, var(--surface));
+  --color-rose-700: #fda4af;
+  --color-rose-800: #fecdd3;
+  --color-rose-900: #ffe4e6;
+
+  --color-red-50: color-mix(in oklab, #ef4444 12%, var(--surface));
+  --color-red-100: color-mix(in oklab, #ef4444 20%, var(--surface));
+  --color-red-700: #fca5a5;
+
+  --color-emerald-50: color-mix(in oklab, #10b981 12%, var(--surface));
+  --color-emerald-100: color-mix(in oklab, #10b981 20%, var(--surface));
+  --color-emerald-200: color-mix(in oklab, #10b981 32%, var(--surface));
+  --color-emerald-300: color-mix(in oklab, #10b981 48%, var(--surface));
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+
+  --color-amber-50: color-mix(in oklab, #f59e0b 12%, var(--surface));
+  --color-amber-100: color-mix(in oklab, #f59e0b 20%, var(--surface));
+  --color-amber-200: color-mix(in oklab, #f59e0b 32%, var(--surface));
+  --color-amber-300: color-mix(in oklab, #f59e0b 48%, var(--surface));
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+
+  --color-violet-50: color-mix(in oklab, #8b5cf6 12%, var(--surface));
+  --color-violet-100: color-mix(in oklab, #8b5cf6 20%, var(--surface));
+  --color-violet-200: color-mix(in oklab, #8b5cf6 32%, var(--surface));
+  --color-violet-700: #c4b5fd;
+  --color-violet-800: #ddd6fe;
+  --color-violet-900: #ede9fe;
+
+  --color-sky-50: color-mix(in oklab, #0ea5e9 12%, var(--surface));
+  --color-sky-100: color-mix(in oklab, #0ea5e9 20%, var(--surface));
+  --color-sky-200: color-mix(in oklab, #0ea5e9 32%, var(--surface));
+  --color-sky-700: #7dd3fc;
+  --color-sky-800: #bae6fd;
+
+  --color-teal-50: color-mix(in oklab, #14b8a6 12%, var(--surface));
+  --color-teal-100: color-mix(in oklab, #14b8a6 20%, var(--surface));
+  --color-teal-700: #5eead4;
+
+  --color-orange-50: color-mix(in oklab, #f97316 12%, var(--surface));
+  --color-orange-100: color-mix(in oklab, #f97316 20%, var(--surface));
+  --color-orange-700: #fdba74;
+}
+
+/* White surfaces become the dark surface; white text (on buttons) stays white. */
+.dark .bg-white { background-color: var(--surface); }
+.dark .bg-white\/90 { background-color: color-mix(in oklab, var(--surface) 90%, transparent); }
+.dark .bg-white\/95 { background-color: color-mix(in oklab, var(--surface) 95%, transparent); }
+.dark .hover\:bg-white:hover { background-color: var(--surface-raised); }
+.dark .ring-white { --tw-ring-color: var(--surface); }
+.dark .border-white { border-color: var(--surface); }
+
+/* Overlays behind dialogs and on photos stay dark. */
+.dark .bg-slate-900\/20 { background-color: rgb(2 6 23 / 0.45); }
+.dark .bg-slate-900\/30 { background-color: rgb(2 6 23 / 0.6); }
+.dark .bg-slate-900\/70 { background-color: rgb(2 6 23 / 0.7); }
+.dark .hover\:bg-slate-900:hover { background-color: #020617; }
+
+/* Dark chips with white text (selected tabs, toasts) turn into light chips with dark text. */
+.dark :is(.bg-slate-700, .bg-slate-800, .bg-slate-900).text-white { color: var(--page); }
+
+/* Deep "600" text on a dark page is too dim; use the lighter step for text and icons. */
+.dark .text-brand-600, .dark .hover\:text-brand-600:hover { color: #a5b4fc; }
+.dark .text-brand-500 { color: #a5b4fc; }
+.dark .text-emerald-600 { color: #34d399; }
+.dark .text-rose-600, .dark .hover\:text-rose-600:hover { color: #fb7185; }
+.dark .text-amber-600 { color: #fbbf24; }
+.dark .text-violet-600 { color: #a78bfa; }
+.dark .text-sky-600 { color: #38bdf8; }
+.dark .text-indigo-600 { color: #818cf8; }
+.dark .text-teal-600 { color: #2dd4bf; }
+.dark .text-orange-600 { color: #fb923c; }
+
+/* Primary buttons: brand-700 is a pale text colour in dark mode, so hover goes lighter instead. */
+.dark .hover\:bg-brand-700:hover { background-color: #6366f1; }
 
 /* Shared form controls */
 @utility input {
   @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 transition outline-none focus:border-brand-500 focus:ring-4 focus:ring-brand-100;
+  .dark & {
+    background-color: var(--surface-raised);
+  }
 }
 /* Messages on phones: the screen minus the top bar (57px) and bottom bar (65px plus the iPhone home-indicator gap). */
 @utility h-chat {
@@ -40,12 +168,19 @@ body {
 }
 @utility btn-primary {
   @apply btn bg-brand-600 text-white shadow-sm hover:bg-brand-700;
+  .dark &:hover {
+    background-color: #6366f1;
+  }
 }
 @utility btn-ghost {
   @apply btn text-slate-600 hover:bg-slate-100 hover:text-slate-900;
 }
 @utility card {
   @apply rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)];
+  .dark & {
+    background-color: var(--surface);
+    box-shadow: none;
+  }
 }
 
 /* iPhones zoom into any form field whose text is under 16px. Keep small fields at 16px on phones. */

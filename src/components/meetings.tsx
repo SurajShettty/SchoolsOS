@@ -136,7 +136,7 @@ export function SlotPicker({ meeting, timeZone, schoolName, appUrl }: {
                   onClick={() => setPicked(s)}
                   className={`rounded-xl px-2 py-2.5 text-sm font-medium ring-1 transition ${
                     thisChild
-                      ? "bg-emerald-600 text-white ring-emerald-600"
+                      ? "bg-[#047857] text-white ring-[#047857]"
                       : otherChild
                         ? "bg-brand-50 text-brand-700 ring-brand-200"
                         : picked?.id === s.id
@@ -173,7 +173,7 @@ export function SlotPicker({ meeting, timeZone, schoolName, appUrl }: {
       <p className="flex items-center gap-3 text-xs text-slate-500">
         <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-white ring-1 ring-slate-300" /> Free</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-slate-100 ring-1 ring-slate-200" /> Taken</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-emerald-600" /> Yours</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded bg-[#047857]" /> Yours</span>
       </p>
     </section>
   );

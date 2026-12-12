@@ -2,7 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { sql } from "./db";
 import { googleCalendarUrl } from "./calendar";
-import { validTimeZone } from "./format";
+import { eventWhen, validTimeZone } from "./format";
 
 export type EmailMessage = {
   to: string;
@@ -168,6 +168,8 @@ export type PostEmailInfo = {
   authorName: string;
   className: string | null;
   eventAt: Date | null;
+  /** Optional end of the event. */
+  eventEndAt?: Date | null;
   eventLocation: string | null;
   /** Posts asking for permission: reply-by deadline. */
   respondBy: Date | null;
@@ -201,9 +203,7 @@ export function postEmail(p: {
   const where = post.className ?? "the whole school";
   const headline = post.title ?? `${TYPE_WORD[post.type]} from ${post.authorName}`;
   const excerpt = post.body.length > 600 ? post.body.slice(0, 600).trimEnd() + "…" : post.body;
-  const when = post.eventAt
-    ? post.eventAt.toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone })
-    : null;
+  const when = post.eventAt ? eventWhen(post.eventAt, post.eventEndAt, timeZone) : null;
   const replyBy = post.respondBy
     ? post.respondBy.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone })
     : null;
@@ -239,6 +239,7 @@ export function postEmail(p: {
         description: post.body,
         location: post.eventLocation,
         start: post.eventAt.toISOString(),
+        end: post.eventEndAt?.toISOString(),
         url: link,
         schoolName: p.schoolName,
       })

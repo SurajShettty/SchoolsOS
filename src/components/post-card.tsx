@@ -31,7 +31,7 @@ export function PostCard({
   const canDelete = viewer.role === "ADMIN" || viewer.id === post.author.id;
   const canPin = viewer.role === "ADMIN";
   const canEdit = viewer.role !== "PARENT" && canDelete;
-  const ev = post.eventAt ? eventParts(post.eventAt, post.timeZone) : null;
+  const ev = post.eventAt ? eventParts(post.eventAt, post.timeZone, post.eventEndAt) : null;
 
   return (
     <article data-post-id={post.id} className={`card overflow-hidden ${post.pinned ? "ring-1 ring-brand-100" : ""}`}>
@@ -89,6 +89,7 @@ export function PostCard({
                         body: post.body,
                         image: post.image,
                         eventAt: post.eventAt,
+                        eventEndAt: post.eventEndAt,
                         eventLocation: post.eventLocation,
                         respondBy: post.consent?.respondBy ?? null,
                         needsConsent: !!post.consent,
@@ -134,7 +135,7 @@ export function PostCard({
             <div className="min-w-0 text-sm">
               <p className="flex items-center gap-1.5 font-medium text-slate-900">
                 <Clock className="h-3.5 w-3.5 text-slate-400" />
-                {ev.weekday}, {ev.time}
+                {ev.weekday}, {ev.range}
               </p>
               {post.eventLocation && (
                 <p className="mt-1 flex items-center gap-1.5 text-slate-600">
@@ -156,6 +157,7 @@ export function PostCard({
                 description: post.body,
                 location: post.eventLocation,
                 start: post.eventAt!,
+                end: post.eventEndAt ?? undefined,
                 url: `${baseUrl}/posts/${post.id}`,
                 schoolName: viewer.schoolName,
               }}

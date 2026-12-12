@@ -10,10 +10,13 @@ const TOP = 14;
 const BOTTOM = 26; // x-axis band
 const LEFT = 34;
 const RIGHT = 14;
-const INK = "#64748b"; // slate-500: axis text
-const GRID = "#e2e8f0"; // slate-200: hairline grid
-const BASE = "#cbd5e1"; // slate-300: baseline
-const SERIES = "#4f46e5"; // brand-600
+// Colours as classes, so dark mode can swap them (see .dark in globals.css).
+const INK = "fill-slate-500"; // axis text
+const GRID = "stroke-slate-200"; // hairline grid
+const BASE = "stroke-slate-300"; // baseline
+const SERIES_FILL = "fill-brand-600 dark:fill-[#818cf8]"; // brand-600; indigo-400 on dark (validated against the dark surface)
+const SERIES_STROKE = "stroke-brand-600 dark:stroke-[#818cf8]";
+const SERIES_BG = "bg-brand-600 dark:bg-[#818cf8]";
 
 /** Clean y-axis ticks from 0: steps of 1, 2 or 5 × 10ⁿ, about four of them. */
 function ticks(max: number) {
@@ -123,49 +126,49 @@ export function TimeChart({
         {/* Recessive grid and axis */}
         {yTicks.map((t) => (
           <g key={t}>
-            {t > 0 && <line x1={LEFT} x2={width - RIGHT} y1={y(t)} y2={y(t)} stroke={GRID} strokeWidth={1} />}
-            <text x={LEFT - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} fill={INK} style={{ fontVariantNumeric: "tabular-nums" }}>
+            {t > 0 && <line x1={LEFT} x2={width - RIGHT} y1={y(t)} y2={y(t)} className={GRID} strokeWidth={1} />}
+            <text x={LEFT - 8} y={y(t)} dy="0.32em" textAnchor="end" fontSize={11} className={INK} style={{ fontVariantNumeric: "tabular-nums" }}>
               {t.toLocaleString()}
             </text>
           </g>
         ))}
         {xLabels.map((i) => (
-          <text key={i} x={xAt(i)} y={H - 8} textAnchor={i === last && variant === "area" ? "end" : "middle"} fontSize={11} fill={INK}>
+          <text key={i} x={xAt(i)} y={H - 8} textAnchor={i === last && variant === "area" ? "end" : "middle"} fontSize={11} className={INK}>
             {shortDate(points[i]!.date)}
           </text>
         ))}
 
         {variant === "area" ? (
           <>
-            <path d={area} fill={SERIES} fillOpacity={0.1} />
-            <path d={line} fill="none" stroke={SERIES} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            <path d={area} className={SERIES_FILL} fillOpacity={0.12} />
+            <path d={line} fill="none" className={SERIES_STROKE} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           </>
         ) : (
           points.map((p, i) => (
             <path
               key={p.date}
               d={columnPath(xAt(i) - barW / 2, y(p.value), barW, base)}
-              fill={SERIES}
+              className={SERIES_FILL}
               fillOpacity={active === null || active === i ? 1 : 0.55}
             />
           ))
         )}
-        <line x1={LEFT} x2={width - RIGHT} y1={base} y2={base} stroke={BASE} strokeWidth={1} />
+        <line x1={LEFT} x2={width - RIGHT} y1={base} y2={base} className={BASE} strokeWidth={1} />
 
         {/* Crosshair on the hovered day (area) */}
         {variant === "area" && active !== null && (
-          <line x1={xAt(active)} x2={xAt(active)} y1={TOP} y2={base} stroke={INK} strokeWidth={1} />
+          <line x1={xAt(active)} x2={xAt(active)} y1={TOP} y2={base} className="stroke-slate-500" strokeWidth={1} />
         )}
         {/* End dot with its value; the hovered point while reading */}
         {variant === "area" && n > 0 && (
           <>
-            <circle cx={xAt(active ?? last)} cy={y(points[active ?? last]!.value)} r={4} fill={SERIES} stroke="#fff" strokeWidth={2} />
+            <circle cx={xAt(active ?? last)} cy={y(points[active ?? last]!.value)} r={4} className={SERIES_FILL} style={{ stroke: "var(--surface)" }} strokeWidth={2} />
             {active === null && (
               // Above the end dot, or below it when that would leave the chart.
               <text
                 x={xAt(last) - 8}
                 y={y(points[last]!.value) + (y(points[last]!.value) - 10 < 12 ? 18 : -10)}
-                textAnchor="end" fontSize={12} fontWeight={600} fill="#0f172a"
+                textAnchor="end" fontSize={12} fontWeight={600} className="fill-slate-900"
               >
                 {points[last]!.value.toLocaleString()}
               </text>
@@ -182,7 +185,7 @@ export function TimeChart({
         >
           <p className="text-slate-500">{shortDate(a.date, true)}</p>
           <p className="mt-0.5 flex items-center gap-2">
-            <span className="h-0.5 w-3 rounded-full" style={{ background: SERIES }} aria-hidden />
+            <span className={`h-0.5 w-3 rounded-full ${SERIES_BG}`} aria-hidden />
             <span className="text-sm font-semibold text-slate-900">{a.value.toLocaleString()}</span>
             <span className="text-slate-500">{seriesLabel}</span>
           </p>

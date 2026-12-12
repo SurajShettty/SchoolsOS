@@ -9,6 +9,7 @@ import { parseOfficeHours } from "@/lib/office-hours";
 import { InstallCard } from "@/components/pwa";
 import { PushCard } from "@/components/push";
 import { pushPublicKey } from "@/lib/push";
+import { ThemePicker } from "@/components/theme-picker";
 
 export default async function SettingsPage() {
   const user = await requireUser();
@@ -39,6 +40,7 @@ export default async function SettingsPage() {
           timeZones={[...new Set([user.schoolTimeZone, ...Intl.supportedValuesOf("timeZone")])].sort()}
         />
       )}
+      <ThemePicker />
       <InstallCard />
       <PushCard publicKey={pushPublicKey()} userId={user.id} />
       {user.role === "TEACHER" && <OfficeHoursForm current={officeHours} timeZone={user.schoolTimeZone} />}

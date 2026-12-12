@@ -100,7 +100,7 @@ function RsvpButton({
   tone: "going" | "no";
   children: React.ReactNode;
 }) {
-  const on = tone === "going" ? "bg-emerald-600 text-white ring-emerald-600" : "bg-slate-700 text-white ring-slate-700";
+  const on = tone === "going" ? "bg-[#047857] text-white ring-[#047857]" : "bg-slate-700 text-white ring-slate-700";
   return (
     <button
       type="button"

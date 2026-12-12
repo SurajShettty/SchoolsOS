@@ -224,10 +224,14 @@ export function Composer({
         {type === "EVENT" && (
           <div className="grid gap-3 rounded-xl bg-emerald-50/60 p-3 sm:grid-cols-2">
             <div>
-              <label className="label" htmlFor="eventAt">Date & time</label>
+              <label className="label" htmlFor="eventAt">Starts</label>
               <input id="eventAt" name="eventAt" type="datetime-local" required className="input" />
             </div>
             <div>
+              <label className="label" htmlFor="eventEndAt">Ends <span className="font-normal text-slate-400">(optional)</span></label>
+              <input id="eventEndAt" name="eventEndAt" type="datetime-local" className="input" />
+            </div>
+            <div className="sm:col-span-2">
               <label className="label" htmlFor="eventLocation">Location</label>
               <div className="relative">
                 <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />

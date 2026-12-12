@@ -371,6 +371,37 @@ where u.id = x.id and x.seen is not null;
 -- school's time zone). Outside them, parents are told when to expect a reply. Null: none set.
 alter table users add column if not exists office_hours jsonb;
 
+-- Events can have an end time (optional; without one, calendars show an hour). At most 14 days long.
+alter table posts add column if not exists event_end_at timestamptz;
+do $$ begin
+  alter table posts add constraint posts_event_end_check
+    check (event_end_at is null or (event_at is not null and event_end_at > event_at and event_end_at <= event_at + interval '14 days'));
+exception when duplicate_object then null; end $$;
+
+-- ---------- School calendar ----------
+-- Holidays: whole days the school is closed (an inclusive date range; one day when both match).
+create table if not exists holidays (
+  id integer generated always as identity primary key,
+  school_id integer not null references schools(id) on delete cascade,
+  name text not null check (length(name) between 2 and 80),
+  starts_on date not null,
+  ends_on date not null,
+  created_by integer references users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  check (ends_on >= starts_on and ends_on - starts_on <= 366)
+);
+create index if not exists holidays_school_idx on holidays (school_id, starts_on);
+
+-- A private calendar address per person (Google / Apple / Outlook subscribe to it). Calendar
+-- apps fetch it without signing in, so the secret token in the URL is the only key; it only
+-- reads what that person can see, and they can reset it from the Events page.
+create table if not exists calendar_feeds (
+  user_id integer primary key references users(id) on delete cascade,
+  token text not null unique,
+  created_at timestamptz not null default now(),
+  last_fetched_at timestamptz
+);
+
 -- ---------- Platform (super admin) ----------
 -- The people who run SchoolsOS itself. They sit above every school, so they are not users of
 -- any school: their own accounts, sessions (only a hash of the token is stored) and sign-in log.
@@ -429,3 +460,5 @@ alter table poll_votes enable row level security;
 alter table platform_admins enable row level security;
 alter table platform_sessions enable row level security;
 alter table platform_login_attempts enable row level security;
+alter table holidays enable row level security;
+alter table calendar_feeds enable row level security;

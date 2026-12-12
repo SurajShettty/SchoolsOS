@@ -9,7 +9,8 @@ export default async function PlatformLayout({ children }: LayoutProps<"/platfor
   const admin = await requirePlatformAdmin();
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="bg-slate-900 text-white">
+      {/* Fixed dark colours: the slate palette flips in dark mode. */}
+      <header className="bg-[#0f172a] text-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <Link href="/platform" className="flex min-w-0 items-center gap-2.5 font-semibold">
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10">
@@ -18,9 +19,9 @@ export default async function PlatformLayout({ children }: LayoutProps<"/platfor
             <span className="truncate">SchoolsOS Platform</span>
           </Link>
           <div className="flex min-w-0 items-center gap-3 text-sm">
-            <span className="hidden truncate text-slate-300 sm:block" title={admin.email}>{admin.name}</span>
+            <span className="hidden truncate text-white/70 sm:block" title={admin.email}>{admin.name}</span>
             <form action={platformLogout}>
-              <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-slate-200 transition hover:bg-white/10 hover:text-white">
+              <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-white/85 transition hover:bg-white/10 hover:text-white">
                 <LogOut className="h-4 w-4" aria-hidden />
                 Sign out
               </button>

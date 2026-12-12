@@ -91,6 +91,7 @@ function ScheduledRow({ post, showAuthor }: { post: ScheduledPost & { when: stri
             body: post.body,
             image: post.image,
             eventAt: post.eventAt,
+            eventEndAt: post.eventEndAt,
             eventLocation: post.eventLocation,
             respondBy: post.respondBy,
             needsConsent: post.needsConsent,

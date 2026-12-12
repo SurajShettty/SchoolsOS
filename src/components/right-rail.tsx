@@ -24,7 +24,7 @@ export async function RightRail({ user }: { user: CurrentUser }) {
         ) : (
           <ul className="mt-4 space-y-4">
             {events.map((e) => {
-              const p = eventParts(e.eventAt, e.timeZone);
+              const p = eventParts(e.eventAt, e.timeZone, e.eventEndAt);
               return (
                 <li key={e.id} className="flex gap-3">
                   <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-emerald-50 text-center">
@@ -34,7 +34,7 @@ export async function RightRail({ user }: { user: CurrentUser }) {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-slate-900">{e.title}</p>
                     <p className="truncate text-xs text-slate-500">
-                      {p.time}
+                      {p.range}
                       {e.className ? ` · ${e.className}` : ""}
                     </p>
                   </div>

@@ -1,4 +1,5 @@
-// Calendar export for events. Pure functions: used by the server (.ics route, emails) and the browser (Google link).
+// Calendar export for events. Pure functions: used by the server (.ics routes, subscribed feed, emails)
+// and the browser (Google link).
 
 /** Events only have a start time, so calendar entries default to this length. */
 export const DEFAULT_EVENT_MINUTES = 60;
@@ -92,3 +93,76 @@ export function buildIcs(e: CalendarEvent, host: string): string {
 /** A safe file name for the download. */
 export const icsFileName = (title: string) =>
   (title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "event") + ".ics";
+
+// ---------- Subscribed calendar (a feed of many entries) ----------
+
+export type FeedEntry =
+  | {
+      uid: string;
+      title: string;
+      description: string;
+      location?: string | null;
+      url?: string;
+      /** ISO timestamps. */
+      start: string;
+      end: string;
+      updated?: string;
+    }
+  | {
+      uid: string;
+      title: string;
+      description: string;
+      url?: string;
+      /** All-day: YYYY-MM-DD, both inclusive. */
+      allDay: { from: string; to: string };
+      updated?: string;
+    };
+
+/** 2027-01-15 -> 20270115 */
+const dateStamp = (d: string) => d.replace(/-/g, "");
+/** The day after a YYYY-MM-DD date (all-day DTEND is exclusive). */
+function nextDay(d: string) {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + 1);
+  return t.toISOString().slice(0, 10);
+}
+
+/**
+ * A whole calendar for subscribing (webcal). Calendar apps replace their copy with this on every
+ * refresh, so entries removed here disappear there too. UIDs must stay the same for the same thing.
+ */
+export function buildFeed(entries: FeedEntry[], meta: { name: string; description: string; timeZone: string; host: string }): string {
+  const now = utcStamp(new Date());
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//SchoolsOS//School calendar//EN",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    `X-WR-CALNAME:${icsText(meta.name)}`,
+    `X-WR-CALDESC:${icsText(meta.description)}`,
+    `X-WR-TIMEZONE:${meta.timeZone}`,
+    // Ask apps to check every few hours (Apple and Outlook honour this; Google refreshes on its own schedule).
+    "REFRESH-INTERVAL;VALUE=DURATION:PT4H",
+    "X-PUBLISHED-TTL:PT4H",
+  ];
+  for (const e of entries) {
+    lines.push("BEGIN:VEVENT", `UID:${e.uid}@${meta.host}`, `DTSTAMP:${e.updated ? utcStamp(new Date(e.updated)) : now}`);
+    if ("allDay" in e) {
+      lines.push(
+        `DTSTART;VALUE=DATE:${dateStamp(e.allDay.from)}`,
+        `DTEND;VALUE=DATE:${dateStamp(nextDay(e.allDay.to))}`,
+        "TRANSP:TRANSPARENT", // a holiday doesn't make you busy
+      );
+    } else {
+      lines.push(`DTSTART:${utcStamp(new Date(e.start))}`, `DTEND:${utcStamp(new Date(e.end))}`);
+      if (e.location) lines.push(`LOCATION:${icsText(e.location)}`);
+    }
+    if (e.updated) lines.push(`LAST-MODIFIED:${utcStamp(new Date(e.updated))}`);
+    lines.push(`SUMMARY:${icsText(e.title)}`, `DESCRIPTION:${icsText(e.description)}`);
+    if (e.url) lines.push(`URL:${e.url}`);
+    lines.push("END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return lines.map(fold).join("\r\n") + "\r\n";
+}

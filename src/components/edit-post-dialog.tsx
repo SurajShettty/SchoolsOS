@@ -15,6 +15,7 @@ export type EditablePost = {
   body: string;
   image: string | null;
   eventAt: string | null;
+  eventEndAt?: string | null;
   eventLocation: string | null;
   respondBy: string | null;
   /** Asks parents for a yes or no (permission slips, and events that ask). */
@@ -138,10 +139,14 @@ export function EditPostDialog({ post, onClose }: { post: EditablePost; onClose:
           {post.type === "EVENT" && (
             <div className="grid gap-3 rounded-xl bg-emerald-50/60 p-3 sm:grid-cols-2">
               <div>
-                <label className="label" htmlFor={`edit-at-${post.id}`}>Date & time</label>
+                <label className="label" htmlFor={`edit-at-${post.id}`}>Starts</label>
                 <input id={`edit-at-${post.id}`} name="eventAt" type="datetime-local" required defaultValue={toLocalInput(post.eventAt)} className="input" />
               </div>
               <div>
+                <label className="label" htmlFor={`edit-end-${post.id}`}>Ends <span className="font-normal text-slate-400">(optional)</span></label>
+                <input id={`edit-end-${post.id}`} name="eventEndAt" type="datetime-local" defaultValue={toLocalInput(post.eventEndAt ?? null)} className="input" />
+              </div>
+              <div className="sm:col-span-2">
                 <label className="label" htmlFor={`edit-loc-${post.id}`}>Location</label>
                 <div className="relative">
                   <MapPin className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />

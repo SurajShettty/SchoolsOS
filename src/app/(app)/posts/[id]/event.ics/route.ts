@@ -21,6 +21,7 @@ export async function GET(req: Request, ctx: RouteContext<"/posts/[id]/event.ics
       description: post.body,
       location: post.eventLocation,
       start: post.eventAt,
+      end: post.eventEndAt ?? undefined,
       url: `${process.env.APP_URL?.replace(/\/$/, "") ?? origin}/posts/${post.id}`,
       schoolName: user.schoolName,
     },

@@ -30,7 +30,7 @@ const storage = (p, init = {}) =>
   });
 
 const TABLES = [
-  "poll_votes", "poll_options", "meeting_slots", "meetings", "absences", "push_subscriptions", "consent_responses", "event_rsvps", "messages", "conversations", "email_log", "post_reads", "password_tokens", "comments", "post_reactions", "post_likes", "posts", "parent_students", "students",
+  "calendar_feeds", "holidays", "poll_votes", "poll_options", "meeting_slots", "meetings", "absences", "push_subscriptions", "consent_responses", "event_rsvps", "messages", "conversations", "email_log", "post_reads", "password_tokens", "comments", "post_reactions", "post_likes", "posts", "parent_students", "students",
   "teacher_classes", "classes", "sessions", "users", "schools",
 ];
 

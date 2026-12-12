@@ -27,18 +27,41 @@ export function validTimeZone(tz: string | null | undefined): string | undefined
   }
 }
 
-/** Date pieces for display, in `timeZone` (the post's) when given, else the runtime's. */
-export function eventParts(s: string, timeZone?: string | null) {
+/**
+ * Date pieces for display, in `timeZone` (the post's) when given, else the runtime's.
+ * `range` is the start time, or "4:00 PM – 6:00 PM" with an end, or "9:00 AM – Sun, Dec 21, 5:00 PM"
+ * when it ends on another day.
+ */
+export function eventParts(s: string, timeZone?: string | null, end?: string | null) {
   const d = parseDbDate(s);
   const tz = validTimeZone(timeZone);
-  const f = (o: Intl.DateTimeFormatOptions) => d.toLocaleString("en-US", { ...o, timeZone: tz });
+  const f = (o: Intl.DateTimeFormatOptions, at: Date = d) => at.toLocaleString("en-US", { ...o, timeZone: tz });
+  const time = f({ hour: "numeric", minute: "2-digit" });
+  let range = time;
+  if (end) {
+    const e = parseDbDate(end);
+    const day = (at: Date) => f({ year: "numeric", month: "numeric", day: "numeric" }, at);
+    const endTime = f({ hour: "numeric", minute: "2-digit" }, e);
+    range = day(e) === day(d) ? `${time} – ${endTime}` : `${time} – ${f({ weekday: "short", month: "short", day: "numeric" }, e)}, ${endTime}`;
+  }
   return {
     month: f({ month: "short" }).toUpperCase(),
     day: Number(f({ day: "numeric" })),
     weekday: f({ weekday: "long" }),
-    time: f({ hour: "numeric", minute: "2-digit" }),
+    time,
+    range,
     full: f({ weekday: "short", month: "short", day: "numeric" }),
   };
+}
+
+/** For emails: "Tuesday, December 15, 4:00 PM – 6:00 PM" (the end date too when it's another day). */
+export function eventWhen(start: Date, end: Date | null | undefined, timeZone?: string | null): string {
+  const tz = validTimeZone(timeZone);
+  const long = (at: Date) => at.toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz });
+  if (!end) return long(start);
+  const day = (at: Date) => at.toLocaleDateString("en-US", { timeZone: tz });
+  const endTime = end.toLocaleString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz });
+  return day(end) === day(start) ? `${long(start)} – ${endTime}` : `${long(start)} – ${long(end)}`;
 }
 
 export function initials(name: string): string {

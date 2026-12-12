@@ -255,12 +255,16 @@ type PostContent = {
   title: string | null;
   body: string;
   eventAt: Date | null;
+  /** Optional; null means calendars show DEFAULT_EVENT_MINUTES. */
+  eventEndAt: Date | null;
   eventLocation: string | null;
   respondBy: Date | null;
   /** Asks each child's parents for a yes or no: permission slips always, events when the poster chose to. */
   needsConsent: boolean;
   timeZone: string | null;
 };
+
+const MAX_EVENT_DAYS = 14;
 
 // PERMISSION is no longer offered: announcements and events can ask for permission instead.
 const POST_TYPES: PostType[] = ["UPDATE", "ANNOUNCEMENT", "EVENT", "POLL"];
@@ -279,11 +283,19 @@ function readPostContent(fd: FormData, type: PostType, isNew: boolean, needsCons
   if (title && title.length > 120) return { error: "Titles can be up to 120 characters." };
 
   let eventAt: Date | null = null;
+  let eventEndAt: Date | null = null;
   let eventLocation: string | null = null;
   if (type === "EVENT") {
     if (!title) return { error: "Events need a title." };
     eventAt = parseLocalDateTime(str(fd, "eventAt"), str(fd, "tz"));
     if (!eventAt) return { error: "Choose a date and time for the event." };
+    const end = str(fd, "eventEndAt");
+    if (end) {
+      eventEndAt = parseLocalDateTime(end, str(fd, "tz"));
+      if (!eventEndAt) return { error: "Choose a valid end time, or leave it empty." };
+      if (eventEndAt <= eventAt) return { error: "The event has to end after it starts." };
+      if (eventEndAt.getTime() - eventAt.getTime() > MAX_EVENT_DAYS * 864e5) return { error: `Events can last up to ${MAX_EVENT_DAYS} days.` };
+    }
     eventLocation = str(fd, "eventLocation") || null;
   }
 
@@ -306,7 +318,7 @@ function readPostContent(fd: FormData, type: PostType, isNew: boolean, needsCons
       respondBy = eventAt;
     }
   }
-  return { title, body, eventAt, eventLocation, respondBy, needsConsent, timeZone: validTimeZone(str(fd, "tz")) ?? null };
+  return { title, body, eventAt, eventEndAt, eventLocation, respondBy, needsConsent, timeZone: validTimeZone(str(fd, "tz")) ?? null };
 }
 
 const MAX_SCHEDULE_DAYS = 90;
@@ -373,7 +385,7 @@ export async function createPost(_: FormState, fd: FormData): Promise<FormState>
   const needsConsent = (type === "EVENT" || type === "ANNOUNCEMENT") && fd.get("askConsent") === "on";
   const content = readPostContent(fd, type, true, needsConsent);
   if ("error" in content) return content;
-  const { title, body, eventAt, eventLocation, respondBy, timeZone } = content;
+  const { title, body, eventAt, eventEndAt, eventLocation, respondBy, timeZone } = content;
 
   const audience = str(fd, "audience");
   let classId: number | null = null;
@@ -398,9 +410,9 @@ export async function createPost(_: FormState, fd: FormData): Promise<FormState>
   // created_at is when the post goes live; a scheduled post's emails wait for publishDuePosts.
   const created = await sql.begin(async (tx) => {
     const [row] = await tx<{ id: number }[]>`
-      insert into posts (school_id, author_id, class_id, type, title, body, image, event_at, event_location, pinned, respond_by,
+      insert into posts (school_id, author_id, class_id, type, title, body, image, event_at, event_end_at, event_location, pinned, respond_by,
                          needs_consent, time_zone, poll_multi, poll_closes_at, created_at, notified_at)
-      values (${user.schoolId}, ${user.id}, ${classId}, ${type}, ${title}, ${body}, ${image}, ${eventAt}, ${eventLocation}, ${pinned},
+      values (${user.schoolId}, ${user.id}, ${classId}, ${type}, ${title}, ${body}, ${image}, ${eventAt}, ${eventEndAt}, ${eventLocation}, ${pinned},
               ${respondBy}, ${needsConsent}, ${timeZone}, ${poll?.multi ?? false}, ${poll?.closesAt ?? null},
               coalesce(${publishAt}, now()), ${publishAt ? null : tx`now()`})
       returning id`;
@@ -468,9 +480,9 @@ export async function updatePost(postId: number, _: FormState, fd: FormData): Pr
   const removeImage = fd.get("removeImage") === "on";
   const image = uploaded ?? (removeImage ? null : post.image);
 
-  const { title, body, eventAt, eventLocation, respondBy, timeZone } = content;
+  const { title, body, eventAt, eventEndAt, eventLocation, respondBy, timeZone } = content;
   await sql`
-    update posts set title = ${title}, body = ${body}, event_at = ${eventAt}, event_location = ${eventLocation},
+    update posts set title = ${title}, body = ${body}, event_at = ${eventAt}, event_end_at = ${eventEndAt}, event_location = ${eventLocation},
                      respond_by = ${respondBy}, time_zone = coalesce(${timeZone}, time_zone),
                      image = ${image},
                      ${publishAt ? sql`created_at = ${publishAt}` : sql`edited_at = now()`}
@@ -606,10 +618,10 @@ async function staffSlip(postId: number) {
   const [post] = await sql<
     { author_id: number; author_name: string; class_id: number | null; class_name: string | null; type: PostType;
       title: string | null; body: string; respond_by: Date | null; time_zone: string | null; consent_reminder_at: Date | null;
-      needs_consent: boolean; event_at: Date | null; event_location: string | null }[]
+      needs_consent: boolean; event_at: Date | null; event_end_at: Date | null; event_location: string | null }[]
   >`
     select p.author_id, u.name as author_name, p.class_id, c.name as class_name, p.type, p.title, p.body,
-           p.respond_by, p.time_zone, p.consent_reminder_at, p.needs_consent, p.event_at, p.event_location
+           p.respond_by, p.time_zone, p.consent_reminder_at, p.needs_consent, p.event_at, p.event_end_at, p.event_location
     from posts p join users u on u.id = p.author_id left join classes c on c.id = p.class_id
     where p.id = ${postId} and p.school_id = ${user.schoolId} and p.created_at <= now()`;
   if (!post || !post.needs_consent || !canSeeConsent(user, post, await visibleClassIds(user))) return null;
@@ -645,7 +657,7 @@ export async function remindConsent(postId: number): Promise<FormState & { sent?
   const baseUrl = await appUrl();
   const info: PostEmailInfo = {
     id: postId, type: post.type, title: post.title, body: post.body, authorName: post.author_name, className: post.class_name,
-    eventAt: post.event_at, eventLocation: post.event_location, respondBy: post.respond_by, needsConsent: true, timeZone: post.time_zone,
+    eventAt: post.event_at, eventEndAt: post.event_end_at, eventLocation: post.event_location, respondBy: post.respond_by, needsConsent: true, timeZone: post.time_zone,
   };
   after(() =>
     Promise.all([
@@ -698,10 +710,10 @@ export async function remindUnread(postId: number): Promise<FormState> {
   const user = await requireUser(["ADMIN", "TEACHER"]);
   const [post] = await sql<
     { author_id: number; author_name: string; type: PostType; title: string | null; body: string; class_name: string | null;
-      event_at: Date | null; event_location: string | null; last_reminder_at: Date | null; respond_by: Date | null; time_zone: string | null;
+      event_at: Date | null; event_end_at: Date | null; event_location: string | null; last_reminder_at: Date | null; respond_by: Date | null; time_zone: string | null;
       needs_consent: boolean }[]
   >`
-    select p.author_id, u.name as author_name, p.type, p.title, p.body, c.name as class_name, p.event_at, p.event_location, p.last_reminder_at,
+    select p.author_id, u.name as author_name, p.type, p.title, p.body, c.name as class_name, p.event_at, p.event_end_at, p.event_location, p.last_reminder_at,
            p.respond_by, p.time_zone, p.needs_consent
     from posts p join users u on u.id = p.author_id left join classes c on c.id = p.class_id
     where p.id = ${postId} and p.school_id = ${user.schoolId} and p.created_at <= now()`;
@@ -720,7 +732,7 @@ export async function remindUnread(postId: number): Promise<FormState> {
   const baseUrl = await appUrl();
   const info: PostEmailInfo = {
     id: postId, type: post.type, title: post.title, body: post.body, authorName: post.author_name,
-    className: post.class_name, eventAt: post.event_at, eventLocation: post.event_location,
+    className: post.class_name, eventAt: post.event_at, eventEndAt: post.event_end_at, eventLocation: post.event_location,
     respondBy: post.respond_by, needsConsent: post.needs_consent, timeZone: post.time_zone,
   };
   after(() =>

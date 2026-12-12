@@ -94,7 +94,7 @@ export default async function EngagementPage({ searchParams }: PageProps<"/admin
                 aria-current={on ? "page" : undefined}
                 className={`rounded-lg px-3 py-1.5 text-sm font-medium whitespace-nowrap transition ${on ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}
               >
-                {f.label} <span className={on ? "text-white/70" : "text-slate-400"}>{n}</span>
+                {f.label} <span className={on ? "opacity-70" : "text-slate-400"}>{n}</span>
               </Link>
             );
           })}
