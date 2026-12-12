@@ -9,6 +9,7 @@ import { PushPrompt } from "@/components/push";
 import { pushPublicKey } from "@/lib/push";
 import { ScrollRow } from "@/components/scroll-row";
 import { publishDuePosts } from "@/lib/publish";
+import { sendTimetableNotices } from "@/lib/timetable-notify";
 import { sendMeetingReminders } from "@/lib/meeting-notify";
 import { parentMeetingCards } from "@/lib/meetings";
 import { MeetingCard } from "@/components/meeting-card";
@@ -62,6 +63,7 @@ export default async function FeedPage({ searchParams }: PageProps<"/">) {
   // Backstop for hosts without the minute timer: send any due scheduled-post emails.
   after(() => publishDuePosts(baseUrl).catch((e) => console.error(e)));
   after(() => sendMeetingReminders(baseUrl).catch((e) => console.error(e)));
+  after(() => sendTimetableNotices(baseUrl).catch((e) => console.error(e)));
 
   return (
     <div className="mx-auto grid max-w-6xl gap-8 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:py-10">

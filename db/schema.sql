@@ -402,6 +402,40 @@ create table if not exists calendar_feeds (
   last_fetched_at timestamptz
 );
 
+-- ---------- Timetable ----------
+-- A class's weekly timetable: one row per period (or break) on one weekday, in the school's local
+-- time. The teacher is optional (breaks, assemblies). Overlaps within a class, and a teacher in two
+-- places at once, are refused by the app (see src/lib/timetable-actions.ts).
+create table if not exists timetable_periods (
+  id integer generated always as identity primary key,
+  school_id integer not null references schools(id) on delete cascade,
+  class_id integer not null references classes(id) on delete cascade,
+  day smallint not null check (day between 0 and 6), -- 0 = Sunday … 6 = Saturday
+  starts_at time not null,
+  ends_at time not null,
+  subject text not null check (length(subject) between 1 and 60),
+  teacher_id integer references users(id) on delete set null,
+  room text check (room is null or length(room) <= 40),
+  created_at timestamptz not null default now(),
+  check (ends_at > starts_at)
+);
+create index if not exists timetable_class_idx on timetable_periods (class_id, day, starts_at);
+create index if not exists timetable_teacher_idx on timetable_periods (teacher_id, day, starts_at) where teacher_id is not null;
+
+-- Telling people about timetable changes. Edits come in bursts (an admin building a week, an import),
+-- so a class's changes are announced once, a while after the last one: `snapshot` is the timetable as
+-- last announced (or as it was before the first change), `changed_at` the last change not yet
+-- announced (null when none), `changed_by` who made them (they aren't told about their own changes).
+create table if not exists timetable_notices (
+  class_id integer primary key references classes(id) on delete cascade,
+  school_id integer not null references schools(id) on delete cascade,
+  snapshot jsonb not null default '[]',
+  changed_at timestamptz,
+  changed_by integer[] not null default '{}',
+  notified_at timestamptz
+);
+create index if not exists timetable_notices_due_idx on timetable_notices (changed_at) where changed_at is not null;
+
 -- ---------- Platform (super admin) ----------
 -- The people who run SchoolsOS itself. They sit above every school, so they are not users of
 -- any school: their own accounts, sessions (only a hash of the token is stored) and sign-in log.
@@ -462,3 +496,5 @@ alter table platform_sessions enable row level security;
 alter table platform_login_attempts enable row level security;
 alter table holidays enable row level security;
 alter table calendar_feeds enable row level security;
+alter table timetable_periods enable row level security;
+alter table timetable_notices enable row level security;

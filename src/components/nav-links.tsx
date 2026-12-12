@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Activity, Backpack, Home, CalendarDays, LayoutDashboard, Menu, Users, School, Settings, MessageCircle, UserRoundX, X } from "lucide-react";
+import { Activity, Backpack, CalendarClock, Home, CalendarDays, LayoutDashboard, Menu, Users, School, Settings, MessageCircle, UserRoundX, X } from "lucide-react";
 import { UnreadBadge } from "./unread-messages";
 
-const ICONS = { home: Home, events: CalendarDays, people: Users, classes: School, settings: Settings, messages: MessageCircle, absences: UserRoundX, engagement: Activity, dashboard: LayoutDashboard, students: Backpack };
+const ICONS = { home: Home, events: CalendarDays, people: Users, classes: School, settings: Settings, messages: MessageCircle, absences: UserRoundX, engagement: Activity, dashboard: LayoutDashboard, students: Backpack, timetable: CalendarClock };
 /** `count`: a number to show on the item (e.g. today's unseen absences); hidden when 0. */
 /** `phone: "more"`: on phones, listed under the More tab instead of taking a tab of its own. */
 export type NavItem = {

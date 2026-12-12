@@ -42,7 +42,7 @@ export function daysLabel(days: number[]): string {
 export const hoursLabel = (h: OfficeHours) => `${daysLabel(h.days)}, ${clock(h.start)} – ${clock(h.end)}`;
 
 /** The weekday (0–6) and minutes past midnight of `at`, in `timeZone`. */
-function localNow(at: Date, timeZone: string) {
+export function localNow(at: Date, timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
     .formatToParts(at);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";

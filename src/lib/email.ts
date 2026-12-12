@@ -9,7 +9,7 @@ export type EmailMessage = {
   subject: string;
   html: string;
   text: string;
-  kind: "invite" | "reset" | "post" | "reminder" | "message" | "absence" | "meeting";
+  kind: "invite" | "reset" | "post" | "reminder" | "message" | "absence" | "meeting" | "timetable";
   schoolId?: number;
 };
 

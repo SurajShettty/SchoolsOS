@@ -1,11 +1,14 @@
 import Link from "next/link";
-import { ChevronRight, ClipboardCheck, UserRoundX } from "lucide-react";
+import { CalendarClock, ChevronRight, ClipboardCheck, UserRoundX } from "lucide-react";
 import { absentToday } from "@/lib/absences";
 import { describeAbsence, dayIn } from "@/lib/absence-meta";
 import type { CurrentUser } from "@/lib/auth";
 import { childrenOf, classesForUser, pendingConsents, schoolStats, upcomingEvents } from "@/lib/queries";
 import { eventParts } from "@/lib/format";
 import { Avatar } from "./avatar";
+import { childrenWithClass, classTimetable, holidayToday, schoolNow, teacherTimetable } from "@/lib/timetable";
+import { isBreak, minutesOf, type Period } from "@/lib/timetable-meta";
+import { clock } from "@/lib/office-hours";
 
 export async function RightRail({ user }: { user: CurrentUser }) {
   const events = await upcomingEvents(user, 4);
@@ -14,6 +17,7 @@ export async function RightRail({ user }: { user: CurrentUser }) {
     <aside className="space-y-5">
       {user.role === "PARENT" && <PendingConsentCard parentId={user.id} />}
       {user.role !== "PARENT" && <AwayTodayCard user={user} />}
+      {user.role !== "ADMIN" && <TodayCard user={user} />}
       <section className="card p-5">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">Upcoming events</h2>
@@ -84,6 +88,74 @@ async function AwayTodayCard({ user }: { user: CurrentUser }) {
           ))}
           {items.length > 5 && <li className="text-xs text-slate-500">and {items.length - 5} more</li>}
         </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Teachers: their lessons today. Parents: each child's day (now, next, and the subjects).
+ * Hidden when there's no timetable for them at all.
+ */
+async function TodayCard({ user }: { user: CurrentUser }) {
+  const now = schoolNow(user);
+  const groups: { key: number; label: string | null; periods: Period[]; hasAny: boolean }[] = [];
+  if (user.role === "TEACHER") {
+    const all = await teacherTimetable(user.schoolId, user.id);
+    groups.push({ key: 0, label: null, periods: all.filter((p) => p.day === now.day), hasAny: all.length > 0 });
+  } else {
+    for (const k of await childrenWithClass(user.id)) {
+      const all = await classTimetable(user.schoolId, k.classId);
+      groups.push({ key: k.id, label: `${k.name.split(" ")[0]} · ${k.className}`, periods: all.filter((p) => p.day === now.day), hasAny: all.length > 0 });
+    }
+  }
+  if (!groups.some((g) => g.hasAny)) return null;
+  const closed = await holidayToday(user);
+  const teacher = user.role === "TEACHER";
+
+  return (
+    <section className="card p-5" aria-label="Today's timetable">
+      <div className="flex items-center justify-between">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+          <CalendarClock className="h-4 w-4 text-brand-600" aria-hidden /> {teacher ? "Your classes today" : "Today at school"}
+        </h2>
+        <Link href="/timetable" className="text-xs font-medium text-brand-600 hover:text-brand-700">Timetable</Link>
+      </div>
+      {closed ? (
+        <p className="mt-3 text-sm text-slate-500">No school today: {closed}.</p>
+      ) : (
+        groups.filter((g) => g.hasAny).map((g) => {
+          const lessons = g.periods.filter((p) => !isBreak(p.subject));
+          const nowP = g.periods.find((p) => minutesOf(p.start) <= now.mins && now.mins < minutesOf(p.end));
+          const nextP = g.periods.find((p) => minutesOf(p.start) > now.mins);
+          const over = g.periods.length > 0 && !nowP && !nextP;
+          return (
+            <div key={g.key} className="mt-3">
+              {g.label && <p className="text-xs font-semibold text-slate-700">{g.label}</p>}
+              {g.periods.length === 0 ? (
+                <p className="mt-1 text-sm text-slate-500">{teacher ? "No classes today." : "Nothing on today."}</p>
+              ) : teacher ? (
+                <ul className="mt-1 space-y-1.5">
+                  {lessons.map((p) => (
+                    <li key={p.id} className={`flex gap-2 text-sm ${p === nowP ? "font-semibold text-brand-700" : minutesOf(p.end) <= now.mins ? "text-slate-400" : "text-slate-700"}`}>
+                      <span className="w-[4.5rem] shrink-0 text-xs leading-5" style={{ fontVariantNumeric: "tabular-nums" }}>{clock(p.start)}</span>
+                      <span className="min-w-0 truncate">{p.subject} · {p.className}{p === nowP ? " (now)" : ""}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <>
+                  {nowP && <p className="mt-1 text-sm text-slate-700"><span className="font-semibold text-brand-700">Now:</span> {nowP.subject}, until {clock(nowP.end)}</p>}
+                  {nextP && <p className="mt-1 text-sm text-slate-700"><span className="font-semibold">Next:</span> {nextP.subject} at {clock(nextP.start)}</p>}
+                  {over && <p className="mt-1 text-sm text-slate-500">School&apos;s done for today.</p>}
+                  {!nowP && !over && lessons.length > 0 && nextP === g.periods[0] && (
+                    <p className="mt-1 text-xs text-slate-500">{lessons.map((p) => p.subject).join(", ")}</p>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })
       )}
     </section>
   );

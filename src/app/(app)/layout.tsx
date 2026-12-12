@@ -19,10 +19,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const items: NavItem[] = [
     { href: "/", label: "Feed", icon: "home" },
     { href: "/events", label: "Events", icon: "events" },
+    // On phones the timetable sits under More, so the tab bar stays at five.
+    { href: "/timetable", label: "Timetable", icon: "timetable", phone: "more" },
   ];
   // Phones get at most five tabs; staff's less frequent pages go under More.
   const staffMore = user.role === "TEACHER" ? ("more" as const) : undefined;
-  const adminMore = user.role === "ADMIN" ? ("more" as const) : undefined;
   if (user.role !== "PARENT") items.splice(1, 0, { href: "/dashboard", label: "Dashboard", icon: "dashboard", phone: staffMore });
   // Staff see how many of today's absences nobody has marked seen yet.
   const unseenAbsences = user.role === "PARENT" ? 0 : (await absentToday(user)).filter((a) => !a.seenBy).length;
@@ -39,7 +40,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     items.push({ href: "/admin/classes", label: "Classes", icon: "classes", phone: "more" });
     items.push({ href: "/admin/engagement", label: "Engagement", icon: "engagement", phone: "more" });
   }
-  items.push({ href: "/settings", label: "Settings", icon: "settings", phone: staffMore ?? adminMore });
+  // Parents' Settings joins the timetable under More (it's also behind the avatar in the phone header).
+  items.push({ href: "/settings", label: "Settings", icon: "settings", phone: "more" });
 
   return (
     <UnreadMessagesProvider initial={messaging ? await unreadMessageCount(user) : 0} enabled={messaging}>

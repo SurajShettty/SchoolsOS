@@ -2,9 +2,10 @@ import { timingSafeEqual } from "node:crypto";
 import { publishDuePosts } from "@/lib/publish";
 import { appUrl } from "@/lib/email";
 import { sendMeetingReminders } from "@/lib/meeting-notify";
+import { sendTimetableNotices } from "@/lib/timetable-notify";
 
 /**
- * Sends the emails for scheduled posts that have gone live, and day-before meeting reminders. (The posts themselves appear
+ * Sends the emails for scheduled posts that have gone live, day-before meeting reminders, and timetable change notices. (The posts themselves appear
  * on time regardless; this only notifies people.) Called every minute by the app's own
  * timer (src/instrumentation.ts) and, on serverless hosting, by an external cron.
  * Requires `Authorization: Bearer <CRON_SECRET>`.
@@ -20,5 +21,7 @@ export async function GET(req: Request) {
   const published = await publishDuePosts(baseUrl);
   // Also: day-before reminders for booked parent–teacher meetings.
   const reminded = await sendMeetingReminders(baseUrl);
-  return Response.json({ published, reminded });
+  // And: settled timetable changes, to the class's teachers and parents.
+  const timetables = await sendTimetableNotices(baseUrl);
+  return Response.json({ published, reminded, timetables });
 }

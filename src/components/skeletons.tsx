@@ -338,3 +338,27 @@ export function ThreadSkeleton() {
     </Loading>
   );
 }
+
+/** Timetable: a week of columns on wide screens, day tabs and a list on phones. */
+export function TimetableSkeleton() {
+  return (
+    <Page width="6xl" label="Loading the timetable">
+      <Header action />
+      <Bone className="mt-6 h-10 w-64 max-w-full rounded-xl" />
+      <div className="mt-6 flex gap-2 md:hidden">
+        {Array.from({ length: 5 }, (_, i) => <Bone key={i} className="h-12 flex-1 rounded-xl" />)}
+      </div>
+      <div className="mt-4 space-y-2 md:hidden">
+        {Array.from({ length: 5 }, (_, i) => <Bone key={i} className="h-16 w-full rounded-xl" />)}
+      </div>
+      <div className="mt-6 hidden grid-cols-5 gap-3 md:grid">
+        {Array.from({ length: 5 }, (_, d) => (
+          <div key={d} className="space-y-2">
+            <Bone className="h-5 w-12" />
+            {Array.from({ length: 6 }, (_, i) => <Bone key={i} className="h-20 w-full rounded-xl" />)}
+          </div>
+        ))}
+      </div>
+    </Page>
+  );
+}

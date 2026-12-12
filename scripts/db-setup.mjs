@@ -30,7 +30,7 @@ const storage = (p, init = {}) =>
   });
 
 const TABLES = [
-  "calendar_feeds", "holidays", "poll_votes", "poll_options", "meeting_slots", "meetings", "absences", "push_subscriptions", "consent_responses", "event_rsvps", "messages", "conversations", "email_log", "post_reads", "password_tokens", "comments", "post_reactions", "post_likes", "posts", "parent_students", "students",
+  "timetable_notices", "timetable_periods", "calendar_feeds", "holidays", "poll_votes", "poll_options", "meeting_slots", "meetings", "absences", "push_subscriptions", "consent_responses", "event_rsvps", "messages", "conversations", "email_log", "post_reads", "password_tokens", "comments", "post_reactions", "post_likes", "posts", "parent_students", "students",
   "teacher_classes", "classes", "sessions", "users", "schools",
 ];
 
@@ -200,6 +200,30 @@ async function seed(tx) {
     { post_id: p2, user_id: pAnita, status: "going" },
     { post_id: p2, user_id: tMeera, status: "going" },
   ])}`;
+
+  // Grade 5A's week: the same day plan Monday to Friday, with Science on Tue/Thu and Art on Mon/Wed/Fri.
+  const day = [
+    ["08:30", "09:15", "English", tMeera, "Room 5A"],
+    ["09:15", "10:00", "Maths", tMeera, "Room 5A"],
+    ["10:00", "10:20", "Break", null, null],
+    ["10:20", "11:05", null, null, null], // Science or Art, below
+    ["11:05", "11:50", "Hindi", tMeera, "Room 5A"],
+    ["11:50", "12:30", "Lunch", null, "Dining hall"],
+    ["12:30", "13:15", "Social Studies", tMeera, "Room 5A"],
+  ];
+  const periods = [];
+  for (const d of [1, 2, 3, 4, 5]) {
+    for (const [s, e, subject, teacher, room] of day) {
+      const science = d === 2 || d === 4;
+      periods.push({
+        school_id: schoolId, class_id: c5a, day: d, starts_at: s, ends_at: e,
+        subject: subject ?? (science ? "Science" : "Art"),
+        teacher_id: subject ? teacher : science ? tArjun : tMeera,
+        room: subject ? room : science ? "Science lab" : "Art room",
+      });
+    }
+  }
+  await tx`insert into timetable_periods ${tx(periods)}`;
 
   // A private conversation between Aarav's teacher and his dad; the last message is still unread by him.
   const [conv] = await tx`
